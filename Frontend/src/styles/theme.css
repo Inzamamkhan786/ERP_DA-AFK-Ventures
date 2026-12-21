@@ -1,0 +1,175 @@
+:root {
+  color-scheme: light;
+  --accent: #1958a6;
+  --accent-hover: #124984;
+  --accent-press: #124984;
+  --accent-soft: #eaf2fc;
+  --accent-text: #1958a6;
+  --bg-page: #f4f6f9;
+  --bg-card: #ffffff;
+  --bg-hover: #f4f6f9;
+  --text-main: #172638;
+  --text-secondary: #58677b;
+  --text-muted: #718096;
+  --border-default: #dfe5ec;
+  --border-strong: #c7d2df;
+  --table-head-bg: #e5eefb;
+  --table-head-text: #294668;
+  --table-head-border: #bacde5;
+  --table-sort-bg: #cedff6;
+  --success: #16704b;
+  --success-text: #16704b;
+  --success-soft: #e7f4ed;
+  --warning: #a56008;
+  --warning-text: #a56008;
+  --warning-soft: #fff8e9;
+  --danger: #b42332;
+  --danger-text: #b42332;
+  --danger-soft: #fcecef;
+  --danger-hover: #941c29;
+  --sidebar-bg: #122238;
+  --sidebar-active: #2d5581;
+  --sidebar-hover: #213a57;
+  --sidebar-text: #bccbde;
+  --sidebar-muted: #a2b5cc;
+  --sidebar-border: #304259;
+  --sidebar-indicator: #73b3ff;
+  --logo-bg: #2d74c7;
+  --on-solid: #ffffff;
+  --overlay: #00000080;
+  --chart-primary: #1958a6;
+  --chart-secondary: #7441a4;
+  --chart-received: var(--success);
+  --chart-warning: var(--warning);
+  --chart-danger: var(--danger);
+
+  --bg: var(--bg-page);
+  --surface: var(--bg-card);
+  --hover: var(--bg-hover);
+  --text: var(--text-main);
+  --text-tertiary: var(--text-muted);
+  --border: var(--border-default);
+  --side-bg: var(--sidebar-bg);
+  --side-text: var(--sidebar-text);
+  --side-line: var(--sidebar-border);
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 10px;
+  --font: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', system-ui, sans-serif;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --accent: #2d74c7;
+  --accent-hover: #1958a6;
+  --accent-press: #1958a6;
+  --accent-soft: #334e72;
+  --accent-text: #a7ceff;
+  --bg-page: #1c293b;
+  --bg-card: #283a50;
+  --bg-hover: #344a64;
+  --text-main: #f0f4fa;
+  --text-secondary: #c2d0e2;
+  --text-muted: #a5b6cc;
+  --border-default: #42566f;
+  --border-strong: #607991;
+  --table-head-bg: #354e6d;
+  --table-head-text: #edf5ff;
+  --table-head-border: #586f8d;
+  --table-sort-bg: #47678d;
+  --success-text: #77ca9f;
+  --success-soft: #0f291e;
+  --warning-text: #e7b568;
+  --warning-soft: #2b1d0b;
+  --danger-text: #f68f9a;
+  --danger-soft: #2e1217;
+  --sidebar-bg: #152235;
+  --sidebar-active: #345b8b;
+  --sidebar-hover: #273d59;
+  --sidebar-border: #354963;
+  --chart-primary: #83b8ff;
+  --chart-secondary: #e0a0f1;
+  --chart-segment-text: #152235;
+  --chart-received: #77d9b4;
+  --chart-warning: #efbd70;
+  --chart-danger: #fb929c;
+  --dashboard-order-card: #2b4260;
+  --dashboard-receipt-card: #28464d;
+}
+
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-main);
+  background: var(--bg-card);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.theme-toggle:hover { background: var(--bg-hover); }
+.theme-toggle:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.mobilebar .theme-toggle { margin-inline-start: auto; border-color: var(--sidebar-border); color: var(--on-solid); background: var(--sidebar-bg); }
+.mobilebar .theme-toggle:hover { background: var(--sidebar-hover); }
+
+@media (prefers-reduced-motion: no-preference) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 420ms;
+    animation-timing-function: ease-in-out;
+  }
+
+  .theme-toggle svg { transition: transform 200ms ease-out; }
+  .theme-toggle:active svg { transform: scale(.8) rotate(-22deg); }
+
+  :is(.nav a, .tab, .subtab, .po-metric) {
+    position: relative;
+  }
+
+  :is(.nav a.active, .tab.active, .subtab.active, .po-metric.active)::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: currentColor;
+    pointer-events: none;
+    animation: tab-bubble 300ms ease-out both;
+  }
+
+  @keyframes tab-bubble {
+    from { clip-path: circle(0% at center); opacity: .22; }
+    to { clip-path: circle(75% at center); opacity: 0; }
+  }
+}
+
+/* Keep printed PO documents readable regardless of the browser theme. */
+@media print {
+  :root[data-theme] {
+    color-scheme: light;
+    --bg-page: #ffffff;
+    --bg-card: #ffffff;
+    --bg-hover: #f4f6f9;
+    --text-main: #172638;
+    --text-secondary: #58677b;
+    --text-muted: #718096;
+    --text-tertiary: var(--text-muted);
+    --border-default: #dfe5ec;
+    --border-strong: #c7d2df;
+    --table-head-bg: #e5eefb;
+    --table-head-text: #294668;
+    --table-head-border: #bacde5;
+    --table-sort-bg: #cedff6;
+    --accent-text: #1958a6;
+    --accent-soft: #eaf2fc;
+    --success-text: #16704b;
+    --warning-text: #a56008;
+    --danger-text: #b42332;
+  }
+}

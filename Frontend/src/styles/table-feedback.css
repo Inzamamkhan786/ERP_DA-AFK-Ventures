@@ -1,0 +1,107 @@
+.table-loading {
+  padding: 16px;
+}
+
+.table-loading-rows {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.table-loading-row {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: 16px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-default);
+}
+
+.table-loading-row > span {
+  display: block;
+  width: 72%;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--bg-hover);
+  animation: table-loading-pulse 1.4s ease-in-out infinite alternate;
+}
+
+@keyframes table-loading-pulse {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .table-loading-row > span { animation: none; }
+}
+
+.table-quantity-progress,
+.stock-level {
+  display: grid;
+  gap: 4px;
+  width: max-content;
+  font-variant-numeric: tabular-nums;
+}
+
+.table-quantity-progress progress {
+  display: block;
+  width: 64px;
+  height: 4px;
+  overflow: hidden;
+  appearance: none;
+  border: 0;
+  border-radius: 2px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.table-quantity-progress progress.is-complete { color: var(--success); }
+.table-quantity-progress progress::-webkit-progress-bar { background: var(--accent-soft); }
+.table-quantity-progress progress::-webkit-progress-value { background: currentColor; }
+.table-quantity-progress progress::-moz-progress-bar { background: currentColor; }
+
+.stock-level {
+  grid-template-columns: auto auto;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.stock-level-track {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.stock-level-track span {
+  width: 12px;
+  height: 4px;
+  border-radius: 1px;
+  background: var(--border-default);
+}
+
+.stock-level-low { color: var(--warning-text); }
+.stock-level-low .stock-level-track span:first-child { background: var(--warning); }
+.stock-level-available { color: var(--success-text); }
+.stock-level-available .stock-level-track span { background: var(--success); }
+.stock-level-empty { color: var(--danger-text); }
+
+.stock-item-details {
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.stock-item-details summary {
+  width: fit-content;
+  color: var(--accent-text);
+  cursor: pointer;
+}
+
+.stock-item-details dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 8px 0 0;
+}
+
+.stock-item-details dt { color: var(--text-secondary); }
+.stock-item-details dd { margin: 0; overflow-wrap: anywhere; }
