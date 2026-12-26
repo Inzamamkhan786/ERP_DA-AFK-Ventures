@@ -1,6 +1,6 @@
 # DA AFK ERP
 
-DA AFK ERP manages Amazon orders for DA AFK Ventures. It covers items, vendors, sales orders, purchase orders, warehouse receipts, payments, and Direct Fulfilment (DF).
+DA AFK ERP manages Amazon orders for DA AFK Ventures. It covers purchase orders, the AFK warehouse, vendor payments, and Direct Fulfilment (DF).
 
 The application has two parts:
 
@@ -9,47 +9,56 @@ The application has two parts:
 
 The frontend forwards `/api` requests to the backend.
 
+Vendors, Accounts users, and other staff can switch between the **PO** and **DF** views with the switch at the top of the page, next to the theme control. The sidebar and pages change with the selected view, and a loading screen appears while the view changes.
+
+Items, Master SKUs, Vendors, Master data, and Warehouse stock are shared. In the DF view, staff can open those same pages from the sidebar.
+
 ## Features
 
 ### Purchase orders
 
-- Manage items, including each SKU and its Master SKU.
+- See the PO overview: items, active vendors, sales orders, units ordered, outstanding units by stage, and the open orders pipeline.
+- Manage items, including each SKU and its Master SKU. Items can be added one by one or uploaded in bulk, and upload history is kept.
 - See which vendors supply a Master SKU and which styles they make.
+- Keep shared lists in Master data, such as categories, sizes, colours, brands, and vendor details.
 - Upload and manage sales orders.
 - Assign sales order items to vendors.
 - Use Pre Purchase Orders so vendors can accept or partly accept requested quantities. If a vendor accepts only part of the quantity, the remaining quantity can be assigned to another vendor. An admin can turn this step off in **Settings**. When it is off, purchase orders are created automatically after segregation.
 - Raise vendor purchase orders after a sales order is confirmed.
 - Let vendors dispatch purchase orders. Dispatching creates an invoice that the warehouse manager and the vendor can download.
-- Record inward goods receipts (GRN) and list quantities that arrived short.
+- Record inward goods receipts (GRN), review the inward report, and list quantities that arrived short.
 - Record outward goods from the AFK warehouse to Cocoblue.
-- Track warehouse stock, vendor stock, and vendor payments.
+- Track AFK warehouse stock, vendor stock, and vendor payments. Accounts records a payment with its UTR.
 
 ### Direct Fulfilment
 
-In Direct Fulfilment, the vendor sends the customer's order directly to the customer through Amazon Cocoblue. These goods do not pass through the Cocoblue warehouse on the way to the customer. AFK handles finance and vendor invoices.
+In Direct Fulfilment, the vendor sends the customer's order for Amazon Cocoblue. AFK handles challans, invoices, returns, and vendor payments.
 
-- The vendor creates a daily delivery challan for each pickup. The challan is confirmed when it is created, because the pickup boy has confirmed the pickup. There is no GRN step.
-- On the challan form, each item is listed by its SKU. Searching by Master SKU shows all the SKUs under that Master SKU.
-- Every Saturday, a weekly invoice is created for the vendor's challans from Sunday through Saturday.
-- The vendor can download challans and weekly invoices.
-- A returned item first reaches the Cocoblue warehouse.
-- A usable return stays at Cocoblue for the next order, and the vendor is still paid for it.
-- A damaged return goes from Cocoblue to the AFK warehouse and then to the vendor. Its amount is deducted from the next payment.
+DF has two order types:
 
-Vendors, Accounts users, and other staff can switch between the **PO** and **DF** views with the switch at the top of the page, next to the theme control. The sidebar and pages change with the selected view, and a loading screen appears while the view changes. Staff other than warehouse and Accounts users have Direct Fulfilment pages in the sidebar.
+- **Centralised Orders**: Admin uploads the order file. Each SKU goes to the vendor with the best profit, then TAT, then stock. The vendor accepts the order and sends the goods. The AFK warehouse counts and accepts the quantity on **Centralised Receiving**, then labels and ships. After the warehouse accepts the goods, the vendor uploads a seal or signature and can download the challan.
+- **Self-Shipped Orders**: The vendor uploads the Self-Shipped sheet as Excel or CSV. The order ID is taken from Reference Code, and a challan is created for that file. The vendor uploads a seal or signature, then downloads the challan. Admin uploads the Amazon orders file as Excel or CSV. Verification matches Order ID, Tracking ID, SKU or ASIN, and Item Quantity. Over-pieced orders stay on the challan with a remark. A Self-Shipped challan can be invoiced only when every item on it is verified. Admin can open each uploaded Amazon orders file, see its orders, and download the original file when it was kept.
 
-Generated dispatch invoices are stored in `Dispatch_Invoice`. DF challans and weekly invoices are stored in `Dispatch_Invoice/DF`.
+Other DF pages:
+
+- **DF overview** shows challans, invoices, returns, and payments.
+- **Inward report** lists units the AFK warehouse accepted on Centralised orders.
+- **Invoices**: the vendor ticks ready challans and uploads one invoice for them. Each invoice gets a unique invoice ID. Centralised and Self-Shipped invoices can be viewed separately or together.
+- **Return**: a damaged return goes from the Cocoblue warehouse to the AFK warehouse and then to the vendor. Its amount is deducted from the next payment.
+- **Finance**: Accounts pays vendors invoice by invoice. Admin and the vendor can see invoiced, paid, deducted, and outstanding amounts.
+
+Generated dispatch invoices are stored in `Dispatch_Invoice`. DF challans, invoices, seals, and Self-Shipped Amazon files are stored in `Dispatch_Invoice/DF`.
 
 ## User roles
 
 | Role | Access |
 |---|---|
-| Admin | Full access, including settings and user management. Finance is view-only: outstanding amounts and recorded payments. |
-| Sales | Sales orders and related operations |
-| Purchase | Purchasing, vendor orders, and DF returns |
-| Warehouse | Inward GRN, GRN shortages, outward GRN, and warehouse stock. The warehouse user creates outward GRNs. An admin can view outward records. |
+| Admin | Full access, including settings and user management. Uploads Centralised order files and Amazon Self-Shipped verification files. Finance is view-only: outstanding amounts and recorded payments. |
+| Sales | Sales orders and related operations, and the DF pages for staff. |
+| Purchase | Purchasing, vendor orders, and DF returns. |
+| Warehouse | PO: Inward GRN, GRN shortages, outward GRN, and warehouse stock. DF: Centralised Receiving and the Centralised inward report. The warehouse user creates outward GRNs and accepts Centralised goods. An admin can view those records. |
 | Accounts | A dedicated Accounts view, and the only role that can record vendor payments. PO: Finance and purchase orders, with payment after GRN. DF: invoices, damaged returns, and DF payments. The PO / DF switch changes that view. |
-| Vendor | Its own purchase orders, dispatches, payments, stock, and Direct Fulfilment records |
+| Vendor | Its own purchase orders, dispatches, payments, stock, and Direct Fulfilment records, including Centralised Orders, Self-Shipped Orders, invoices, returns, and payments. |
 
 When the database has no users, the login page lets you create the first admin account. After that, only an admin can add users.
 
