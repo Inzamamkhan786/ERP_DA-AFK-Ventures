@@ -1,4 +1,5 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { deflateSync, inflateSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -40,8 +41,203 @@ function textWidth(value: string, size: number, bold: boolean) {
   return (units / 1000) * size * (bold ? 1.04 : 1);
 }
 
+interface PdfImage {
+  width: number;
+  height: number;
+  data: Buffer;
+  filter: 'DCTDecode' | 'FlateDecode';
+  /** EXIF orientation stored by phone cameras, from 1 to 8. */
+  orientation?: number;
+}
+
+/** Reads the EXIF orientation tag from a JPEG, which tells viewers how to turn a phone photo upright. */
+function jpegOrientation(buffer: Buffer) {
+  let offset = 2;
+  while (offset + 4 < buffer.length) {
+    if (buffer[offset] !== 0xff) { offset += 1; continue; }
+    const marker = buffer[offset + 1]!;
+    if (marker === 0xda || marker === 0xd9) break;
+    const length = buffer.readUInt16BE(offset + 2);
+    if (marker === 0xe1 && buffer.toString('latin1', offset + 4, offset + 10) === 'Exif\0\0') {
+      const tiff = offset + 10;
+      if (tiff + 8 > buffer.length) return 1;
+      const little = buffer.toString('latin1', tiff, tiff + 2) === 'II';
+      const u16 = (at: number) => (little ? buffer.readUInt16LE(at) : buffer.readUInt16BE(at));
+      const u32 = (at: number) => (little ? buffer.readUInt32LE(at) : buffer.readUInt32BE(at));
+      const ifd = tiff + u32(tiff + 4);
+      if (ifd + 2 > buffer.length) return 1;
+      const count = u16(ifd);
+      for (let i = 0; i < count; i += 1) {
+        const entry = ifd + 2 + i * 12;
+        if (entry + 12 > buffer.length) break;
+        if (u16(entry) === 0x0112) {
+          const value = u16(entry + 8);
+          return value >= 1 && value <= 8 ? value : 1;
+        }
+      }
+      return 1;
+    }
+    if (length < 2) break;
+    offset += 2 + length;
+  }
+  return 1;
+}
+
+function paeth(a: number, b: number, c: number) {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
+}
+
+/** Decodes an 8-bit PNG into RGB pixels on a white background. */
+function decodePng(buffer: Buffer): PdfImage | null {
+  if (buffer.length < 8 || buffer.readUInt32BE(0) !== 0x89504e47) return null;
+  let offset = 8;
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = 0;
+  let interlace = 0;
+  let palette: Buffer | null = null;
+  let transparency: Buffer | null = null;
+  const idat: Buffer[] = [];
+  while (offset + 8 <= buffer.length) {
+    const length = buffer.readUInt32BE(offset);
+    const type = buffer.toString('latin1', offset + 4, offset + 8);
+    const data = buffer.subarray(offset + 8, offset + 8 + length);
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      bitDepth = data[8]!;
+      colorType = data[9]!;
+      interlace = data[12]!;
+    } else if (type === 'PLTE') palette = Buffer.from(data);
+    else if (type === 'tRNS') transparency = Buffer.from(data);
+    else if (type === 'IDAT') idat.push(Buffer.from(data));
+    else if (type === 'IEND') break;
+    offset += 12 + length;
+  }
+  if (!width || !height || bitDepth !== 8 || interlace !== 0) return null;
+  const channels = colorType === 0 ? 1 : colorType === 2 ? 3 : colorType === 3 ? 1 : colorType === 4 ? 2 : colorType === 6 ? 4 : 0;
+  if (!channels || (colorType === 3 && !palette)) return null;
+
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = width * channels;
+  const pixels = Buffer.alloc(height * stride);
+  for (let y = 0; y < height; y += 1) {
+    const filter = raw[y * (stride + 1)]!;
+    const rowStart = y * (stride + 1) + 1;
+    for (let x = 0; x < stride; x += 1) {
+      const value = raw[rowStart + x]!;
+      const left = x >= channels ? pixels[y * stride + x - channels]! : 0;
+      const up = y > 0 ? pixels[(y - 1) * stride + x]! : 0;
+      const upLeft = y > 0 && x >= channels ? pixels[(y - 1) * stride + x - channels]! : 0;
+      let decoded = value;
+      if (filter === 1) decoded = value + left;
+      else if (filter === 2) decoded = value + up;
+      else if (filter === 3) decoded = value + Math.floor((left + up) / 2);
+      else if (filter === 4) decoded = value + paeth(left, up, upLeft);
+      pixels[y * stride + x] = decoded & 0xff;
+    }
+  }
+
+  const rgb = Buffer.alloc(width * height * 3);
+  for (let i = 0; i < width * height; i += 1) {
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    let a = 255;
+    const p = i * channels;
+    if (colorType === 0) r = g = b = pixels[p]!;
+    else if (colorType === 2) { r = pixels[p]!; g = pixels[p + 1]!; b = pixels[p + 2]!; }
+    else if (colorType === 3) {
+      const index = pixels[p]!;
+      r = palette![index * 3]!;
+      g = palette![index * 3 + 1]!;
+      b = palette![index * 3 + 2]!;
+      if (transparency && index < transparency.length) a = transparency[index]!;
+    } else if (colorType === 4) { r = g = b = pixels[p]!; a = pixels[p + 1]!; }
+    else { r = pixels[p]!; g = pixels[p + 1]!; b = pixels[p + 2]!; a = pixels[p + 3]!; }
+    const blend = (channel: number) => Math.round((channel * a + 255 * (255 - a)) / 255);
+    rgb[i * 3] = blend(r);
+    rgb[i * 3 + 1] = blend(g);
+    rgb[i * 3 + 2] = blend(b);
+  }
+  return { width, height, data: deflateSync(rgb), filter: 'FlateDecode' };
+}
+
+async function loadImage(file: string): Promise<PdfImage | null> {
+  try {
+    const buffer = await readFile(file);
+    if (buffer[0] === 0xff && buffer[1] === 0xd8) {
+      let offset = 2;
+      while (offset + 9 < buffer.length) {
+        if (buffer[offset] !== 0xff) { offset += 1; continue; }
+        const marker = buffer[offset + 1]!;
+        const length = buffer.readUInt16BE(offset + 2);
+        if (marker >= 0xc0 && marker <= 0xc3) {
+          return {
+            height: buffer.readUInt16BE(offset + 5),
+            width: buffer.readUInt16BE(offset + 7),
+            data: buffer,
+            filter: 'DCTDecode',
+            orientation: jpegOrientation(buffer),
+          };
+        }
+        offset += 2 + length;
+      }
+      return null;
+    }
+    return decodePng(buffer);
+  } catch {
+    return null;
+  }
+}
+
+/** True when an uploaded PNG or JPG can be drawn on the challan. */
+export async function canReadChallanImage(file: string) {
+  const image = await loadImage(file);
+  return Boolean(image && image.width >= 16 && image.height >= 16);
+}
+
+/** Width and height of an image as it appears after applying its EXIF orientation. */
+function displayedSize(image: PdfImage) {
+  const orientation = image.orientation ?? 1;
+  return orientation >= 5
+    ? { width: image.height, height: image.width }
+    : { width: image.width, height: image.height };
+}
+
+/** PDF transform that places an image in the box (x, y, width, height) and applies its EXIF orientation. */
+function orientationMatrix(orientation: number, x: number, y: number, width: number, height: number): [number, number, number, number, number, number] {
+  switch (orientation) {
+    case 2: return [-width, 0, 0, height, x + width, y];
+    case 3: return [-width, 0, 0, -height, x + width, y + height];
+    case 4: return [width, 0, 0, -height, x, y + height];
+    case 5: return [0, height, width, 0, x, y];
+    case 6: return [0, -height, width, 0, x, y + height];
+    case 7: return [0, -height, -width, 0, x + width, y + height];
+    case 8: return [0, height, -width, 0, x + width, y];
+    default: return [width, 0, 0, height, x, y];
+  }
+}
+
 class Canvas {
   pages: string[][] = [[]];
+  images: PdfImage[] = [];
+
+  image(image: PdfImage, x: number, y: number, width: number, height: number) {
+    this.images.push(image);
+    const name = `Im${this.images.length}`;
+    // width and height are the size on the page after the photo is turned upright.
+    const [a, b, c, d, e, f] = orientationMatrix(image.orientation ?? 1, x, y, width, height);
+    this.page.push(`q ${[a, b, c, d, e, f].map((value) => value.toFixed(2)).join(' ')} cm /${name} Do Q`);
+    return name;
+  }
 
   private get page() {
     return this.pages[this.pages.length - 1]!;
@@ -66,6 +262,21 @@ class Canvas {
 
   rect(x: number, y: number, w: number, h: number) {
     this.page.push(`0.6 w ${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re S`);
+  }
+
+  fillGray(x: number, y: number, w: number, h: number, level: number) {
+    this.page.push(`${level} g ${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re f 0 g`);
+  }
+
+  /** Text in white, for use on a dark fill. */
+  whiteText(value: string, x: number, y: number, options: { size?: number; bold?: boolean; align?: Align } = {}) {
+    this.page.push('1 g');
+    this.text(value, x, y, options);
+    this.page.push('0 g');
+  }
+
+  fillWhite(x: number, y: number, w: number, h: number) {
+    this.page.push(`1 1 1 rg ${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re f 0 0 0 rg`);
   }
 
   rupee(x: number, y: number, size = 9) {
@@ -94,6 +305,19 @@ class Canvas {
     objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
     objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>');
     objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-BoldOblique /Encoding /WinAnsiEncoding >>');
+
+    const imageStart = objects.length + 1;
+    const xobjects = this.images.map((_, index) => `/Im${index + 1} ${imageStart + index} 0 R`).join(' ');
+    if (xobjects) {
+      for (let i = 0; i < pageCount; i += 1) {
+        const pageObject = 3 + i * 2;
+        objects[pageObject - 1] = objects[pageObject - 1]!.replace('/Font <<', `/XObject << ${xobjects} >> /Font <<`);
+      }
+    }
+    this.images.forEach((image) => {
+      const content = image.data.toString('latin1');
+      objects.push(`<< /Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /${image.filter} /Length ${image.data.length} >>\nstream\n${content}\nendstream`);
+    });
 
     let pdf = '%PDF-1.4\n';
     const offsets = [0];
@@ -169,117 +393,186 @@ export interface ChallanDocument {
   brand: string | null;
   vendorName: string;
   gstin: string | null;
+  address?: string | null;
+  /** Prints the vendor's address in the Address row instead of the AFK warehouse. */
+  selfShipped: boolean;
+  phone?: string | null;
+  sealFile?: string | null;
+  signatureFile?: string | null;
   lines: { masterSku: string; asin: string | null; qty: number; rate: number; amount: number }[];
   gstPercent: number;
 }
 
-/** Delivery challan in the vendor's DF Challn layout. */
+/** Vendor details taken from the challan formats shared for Self-Shipped Direct Fulfilment. */
+const CHALLAN_VENDOR_DETAILS: Record<string, { name?: string; gstin: string; address: string[] }> = {
+  kaaheera: {
+    gstin: '08AWZPK8072B1Z1',
+    address: [
+      'Plot No. 4-5, New Sanganer Road, Vishnu vihar, Kalyanpura, Near ricco Kanta, Mansarovar,',
+      'Jaipur, Jaipur Rural, Rajasthan, 302020',
+    ],
+  },
+  krishnam: {
+    name: 'KRISHNAM INTERNATIONAL',
+    gstin: '08BGWPG5463Q1ZC',
+    address: ['2nd Floor, Plot No. 11, Manu Vihar, Road Number 16, Vishwakarma Industrial Area, Rajasthan, Jaipur-302013'],
+  },
+};
+
+const plainAmount = (value: number) => value.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+
+/** Delivery challan in the layout of the "DF Challn" sheet: vendor header, M/s DA AFK, item table and totals. */
 export async function writeChallanPdf(doc: ChallanDocument) {
   const canvas = new Canvas();
-  const left = 36;
-  const right = 559;
-  const cols = [left, 78, 230, 340, 410, 480, right];
-  const rowH = 15;
-  const lines = doc.lines;
-  const perPage = 38;
-  const pages = Math.max(1, Math.ceil(lines.length / perPage));
-  const taxable = round2(lines.reduce((sum, line) => sum + line.amount, 0));
+  const key = doc.vendorName.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const details = CHALLAN_VENDOR_DETAILS[key];
+  const vendorName = details?.name ?? doc.vendorName;
+  const gstin = doc.gstin || details?.gstin || '';
+  const pieces = doc.lines.reduce((sum, line) => sum + line.qty, 0);
+  const taxable = round2(doc.lines.reduce((sum, line) => sum + line.amount, 0));
   const gst = round2((taxable * doc.gstPercent) / 100);
-  const total = round2(taxable + gst);
-  const pieces = lines.reduce((sum, line) => sum + line.qty, 0);
+  const loadedSeal = doc.sealFile ? await loadImage(doc.sealFile) : null;
+  const loadedSignature = doc.signatureFile ? await loadImage(doc.signatureFile) : null;
+  // A placeholder image of a few pixels would only print as a coloured block.
+  const usable = (image: PdfImage | null) => (image && image.width >= 16 && image.height >= 16 ? image : null);
+  const seal = usable(loadedSeal);
+  const signature = usable(loadedSignature);
 
-  for (let page = 0; page < pages; page += 1) {
-    if (page > 0) canvas.newPage();
-    canvas.text(`GST : ${doc.gstin ?? ''}`, left, 812, { size: 8 });
-    canvas.text('Delivery Challan', 430, 812, { size: 11, bold: true, align: 'center' });
-    canvas.text(doc.vendorName.toUpperCase(), (left + right) / 2, 782, { size: 18, bold: true, align: 'center' });
+  const left = 40;
+  const right = 555;
+  const width = right - left;
+  const top = 805;
+  const pageBottom = 40;
+  const rowH = 16;
+  // Column edges, in the proportions of the sheet: S. No., Particular, ASIN, Total Pcs, Rate, Amount.
+  const edges = [0, 0.11, 0.375, 0.55, 0.70, 0.85, 1].map((fraction) => left + width * fraction);
+  const [c0, c1, c2, c3, c4, c5, c6] = edges as [number, number, number, number, number, number, number];
+  const centre = (from: number, to: number) => (from + to) / 2;
+  const bold = { size: 8.5, bold: true };
+  const plain = { size: 8 };
+  let y = top;
+  let pageTop = top;
 
-    const headerTop = 752;
-    canvas.rect(left, 676, right - left, headerTop - 676);
-    canvas.line(300, 676, 300, 734);
-    canvas.line(left, 734, right, 734);
-    canvas.line(left, 716, right, 716);
-    canvas.line(left, 696, right, 696);
-    canvas.text('M/s.', left + 6, 740, { size: 8 });
-    canvas.text(':', left + 62, 740, { size: 8 });
-    canvas.text('DA AFK VENTURES PVT LTD', left + 72, 740, { size: 8 });
-    canvas.text('Address', left + 6, 722, { size: 8 });
-    canvas.text(':', left + 62, 722, { size: 8 });
-    canvas.text('Kusum Vihar, Vatika Road, Jaipur', left + 72, 722, { size: 8 });
-    canvas.text('Ref. By', left + 6, 703, { size: 8 });
-    canvas.text(':', left + 62, 703, { size: 8 });
-    canvas.text('Trans.', left + 6, 683, { size: 8 });
-    canvas.text(':', left + 62, 683, { size: 8 });
+  const columns = (height: number) => {
+    canvas.rect(left, y - height, width, height);
+    for (const x of edges.slice(1, -1)) canvas.line(x, y - height, x, y);
+  };
+  const fitSize = (value: string, room: number, size: number, isBold: boolean) =>
+    Math.min(size, (size * room) / Math.max(textWidth(value, size, isBold), 1));
+  const cell = (value: string, from: number, to: number, baseline: number, options: { size: number; bold?: boolean }) =>
+    canvas.text(value, centre(from, to), baseline, { ...options, size: fitSize(value, to - from - 6, options.size, !!options.bold), align: 'center' });
 
-    canvas.text('Challan No.', 306, 740, { size: 8 });
-    canvas.text(':', 372, 740, { size: 8 });
-    canvas.text(doc.number, 382, 740, { size: 8, bold: true });
-    canvas.text('Date', 306, 722, { size: 8 });
-    canvas.text(':', 372, 722, { size: 8 });
-    canvas.text(challanDate(doc.challanDate), 382, 722, { size: 8 });
-    canvas.text('LR No.', 306, 703, { size: 8 });
-    canvas.text(':', 372, 703, { size: 8 });
-    canvas.text('Brand Name :', 306, 683, { size: 8 });
-    canvas.text(doc.brand ?? '', 382, 683, { size: 8 });
+  const tableHeader = () => {
+    columns(rowH);
+    ['S. No.', 'Particular', 'ASIN', 'Total Pcs', 'Rate', 'Amount'].forEach((title, i) => cell(title, edges[i]!, edges[i + 1]!, y - rowH + 5, bold));
+    y -= rowH;
+  };
+  const closePage = () => canvas.rect(left, y, width, pageTop - y);
 
-    const tableTop = 668;
-    const headerBottom = tableTop - 18;
-    const chunk = lines.slice(page * perPage, (page + 1) * perPage);
-    const last = page === pages - 1;
-    const bodyBottom = headerBottom - Math.max(chunk.length, 1) * rowH;
-    canvas.rect(left, bodyBottom, right - left, tableTop - bodyBottom);
-    canvas.line(left, headerBottom, right, headerBottom);
-    for (const x of cols.slice(1, -1)) canvas.line(x, bodyBottom, x, tableTop);
-    const headings = ['S. No.', 'Particular', 'ASIN', 'Total Pcs', 'Rate', 'Amount'];
-    headings.forEach((heading, i) => {
-      canvas.text(heading, (cols[i]! + cols[i + 1]!) / 2, tableTop - 12, { size: 8, bold: true, align: 'center' });
-    });
+  // GSTIN and the document title.
+  canvas.rect(left, y - rowH, width, rowH);
+  canvas.text(`GST : ${gstin}`, c0 + 4, y - rowH + 5, bold);
+  canvas.fillGray(c2, y - rowH, c4 - c2, rowH, 0.3);
+  canvas.whiteText('Delivery Challan', centre(c2, c4), y - rowH + 5, { ...bold, align: 'center' });
+  y -= rowH;
 
-    chunk.forEach((line, i) => {
-      const y = headerBottom - (i + 1) * rowH;
-      if (i < chunk.length - 1) canvas.line(left, y, right, y);
-      const baseline = y + 4;
-      const index = page * perPage + i + 1;
-      canvas.text(String(index), (cols[0]! + cols[1]!) / 2, baseline, { size: 8, align: 'center' });
-      canvas.text(line.masterSku, (cols[1]! + cols[2]!) / 2, baseline, { size: 8, align: 'center' });
-      canvas.text(line.asin ?? '', (cols[2]! + cols[3]!) / 2, baseline, { size: 8, align: 'center' });
-      canvas.text(line.qty ? String(line.qty) : '', (cols[3]! + cols[4]!) / 2, baseline, { size: 8, align: 'center' });
-      canvas.text(money(line.rate), (cols[4]! + cols[5]!) / 2, baseline, { size: 8, align: 'center' });
-      canvas.text(money(line.amount), (cols[5]! + cols[6]!) / 2, baseline, { size: 8, align: 'center' });
-    });
+  // Vendor name and address.
+  // The address saved on the vendor wins; long ones wrap to the space they are printed in.
+  const vendorAddress = doc.address?.trim() ? doc.address.trim().split(/\r?\n/) : details?.address ?? [];
+  const wrap = (entries: string[], room: number, isBold: boolean) =>
+    entries.flatMap((entry) => entry.trim().split(/\s+/).reduce<string[]>((rows, word) => {
+      const last = rows[rows.length - 1];
+      if (last && textWidth(`${last} ${word}`, 8, isBold) <= room) rows[rows.length - 1] = `${last} ${word}`;
+      else rows.push(word);
+      return rows;
+    }, []));
+  const address = wrap(vendorAddress, width - 40, true);
+  const nameBlock = 30 + Math.max(address.length, 1) * 11 + 6;
+  canvas.rect(left, y - nameBlock, width, nameBlock);
+  cell(vendorName.toUpperCase(), left, right, y - 23, { size: 20, bold: true });
+  address.forEach((line, i) => cell(line, left, right, y - 36 - i * 11, { size: 8, bold: true }));
+  y -= nameBlock;
 
-    if (last) {
-      let y = bodyBottom;
-      const totalRow = (label: string, value: string, labelX = 340, bold = false) => {
-        const bottom = y - 16;
-        canvas.rect(left, bottom, right - left, 16);
-        canvas.line(230, bottom, 230, y);
-        if (label === 'Total') {
-          canvas.text('Total', (left + 230) / 2, bottom + 5, { size: 8, bold: true, align: 'center' });
-          canvas.line(340, bottom, 340, y);
-          canvas.line(410, bottom, 410, y);
-          canvas.text(value, (340 + 410) / 2, bottom + 5, { size: 8, bold: true, align: 'center' });
-        } else {
-          canvas.line(410, bottom, 410, y);
-          canvas.line(480, bottom, 480, y);
-          canvas.text(label, labelX, bottom + 5, { size: 8, bold, align: 'center' });
-          canvas.text(value, (480 + right) / 2, bottom + 5, { size: 8, bold, align: 'center' });
-        }
-        y = bottom;
-      };
-      totalRow('Total', String(pieces));
-      totalRow('Taxable Value', money(taxable), 375);
-      totalRow('GST', money(gst), 375);
-      totalRow('Total Value', money(total), 375, true);
-
-      y -= 28;
-      canvas.text(`For : ${doc.vendorName}`, 410, y, { size: 8, bold: true });
-      canvas.text("Receiver's Sign", left, 70, { size: 8 });
-      canvas.line(left, 66, left + 130, 66);
-    } else {
-      canvas.text('Continued on next page', right, bodyBottom - 14, { size: 8, align: 'right' });
-    }
+  // Buyer on the left, challan details on the right.
+  // Self-Shipped goods leave from the vendor; Centralised goods come to the AFK warehouse.
+  const partyAddress = doc.selfShipped ? wrap(vendorAddress, c3 - c1 - 12, false) : ['Kusum Vihar, Vatika Road, Jaipur'];
+  const parties: [string, string[], string, string][] = [
+    ['M/s.', ['DA AFK VENTURES PVT LTD'], 'Challan No.', doc.number],
+    ['Address', partyAddress, 'Date', challanDate(doc.challanDate).replace('Sept', 'Sep')],
+    ['Ref. By', [], 'LR No.', ''],
+    ['Trans.', [], 'Brand Name', doc.brand ?? ''],
+  ];
+  for (const [leftLabel, leftLines, rightLabel, rightValue] of parties) {
+    const height = Math.max(rowH, leftLines.length * 10 + 6);
+    const first = y - 11;
+    canvas.rect(left, y - height, width, height);
+    canvas.line(c3, y - height, c3, y);
+    canvas.text(leftLabel, c0 + 4, first, bold);
+    canvas.text(':', c1, first, bold);
+    leftLines.forEach((line, i) => cell(line, c1 + 4, c3, first - i * 10, plain));
+    canvas.text(rightLabel, c3 + 4, first, bold);
+    canvas.text(':', c4 - 6, first, bold);
+    cell(rightValue, c4, right, first, plain);
+    y -= height;
   }
+
+  // Items. A long challan continues on the next page under the same column titles.
+  tableHeader();
+  doc.lines.forEach((line, index) => {
+    if (y - rowH < pageBottom) {
+      closePage();
+      canvas.newPage();
+      y = pageTop = top;
+      tableHeader();
+    }
+    columns(rowH);
+    const baseline = y - rowH + 5;
+    [String(index + 1), line.masterSku, line.asin ?? '', String(line.qty), plainAmount(line.rate), plainAmount(line.amount)]
+      .forEach((value, i) => cell(value, edges[i]!, edges[i + 1]!, baseline, plain));
+    y -= rowH;
+  });
+
+  // Totals and signatures stay together on one page.
+  const signRows = 6;
+  if (y - rowH * (5 + signRows) < pageBottom) {
+    closePage();
+    canvas.newPage();
+    y = pageTop = top;
+  }
+  columns(rowH);
+  canvas.fillGray(c4 + 0.3, y - rowH + 0.3, c5 - c4 - 0.6, rowH - 0.6, 0.55);
+  cell('Total', c1, c2, y - rowH + 5, bold);
+  cell(String(pieces), c3, c4, y - rowH + 5, bold);
+  y -= rowH;
+  for (const [label, value] of [['Taxable Value', taxable], ['GST', gst], ['Total Value', round2(taxable + gst)]] as const) {
+    canvas.rect(left, y - rowH, width, rowH);
+    for (const x of [c1, c2, c3, c5]) canvas.line(x, y - rowH, x, y);
+    cell(label, c3, c5, y - rowH + 5, bold);
+    cell(plainAmount(value), c5, c6, y - rowH + 5, bold);
+    y -= rowH;
+  }
+
+  // "For <vendor>" with the seal or signature under it, and the receiver's signature at the bottom left.
+  y -= rowH;
+  canvas.text('For :', c4 - 6, y - rowH + 5, { ...plain, align: 'right' });
+  cell(vendorName, c4, right, y - rowH + 5, { size: 10, bold: true });
+  y -= rowH;
+  const areaH = rowH * (signRows - 2);
+  const fit = (image: PdfImage, boxW: number, boxH: number) => {
+    const size = displayedSize(image);
+    const scale = Math.min(boxW / size.width, boxH / size.height);
+    return { width: size.width * scale, height: size.height * scale };
+  };
+  const stamps = [signature, seal].filter((image): image is PdfImage => image !== null);
+  const boxW = (right - c3) / Math.max(stamps.length, 1);
+  stamps.forEach((image, i) => {
+    const size = fit(image, boxW - 8, areaH - 4);
+    canvas.image(image, c3 + boxW * i + (boxW - size.width) / 2, y - areaH + (areaH - size.height) / 2, size.width, size.height);
+  });
+  y -= areaH;
+  canvas.text("Receiver's Sign", c0 + 4, y - rowH + 5, bold);
+  y -= rowH;
+  closePage();
 
   return save(`challan-${doc.id}.pdf`, canvas.build());
 }

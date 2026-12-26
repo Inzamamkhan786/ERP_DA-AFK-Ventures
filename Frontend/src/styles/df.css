@@ -60,6 +60,36 @@
   gap: 16px;
 }
 
+.df-page-tabs {
+  display: flex;
+  gap: 0;
+  margin: 0 0 16px;
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.df-page-tabs button {
+  margin: 0;
+  padding: 10px 16px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.df-page-tabs button[aria-selected='true'] {
+  border-bottom-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.df-page-tabs button:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+
 .df-toolbar {
   display: flex;
   align-items: center;
@@ -71,6 +101,17 @@
 
 .df-vendor-filter {
   width: 220px;
+}
+
+.df-date-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.df-date-filter .input {
+  width: 160px;
 }
 
 .df-stats {
@@ -140,6 +181,7 @@
 
 .df-modal {
   width: min(820px, 96vw);
+  overflow-x: hidden;
 }
 
 .df-modal-note {
@@ -206,13 +248,367 @@
   margin: 0 0 10px;
 }
 
+.df-challan-hint {
+  margin: -4px 0 12px;
+}
+
+.df-challan-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.df-challan-pick .record-link,
+button.record-link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.modal.df-challan-modal {
+  max-width: 860px;
+}
+
+.df-manifest-actions {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+.df-manifest-actions + .df-manifest-actions {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+table.df-manifest-table .df-expand {
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.df-manifest-toolbar {
+  justify-content: space-between;
+}
+
+.df-tabs {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.df-selection-bar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding: 12px 16px;
+}
+
+.df-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.df-file-actions.df-manifest-button-row {
+  flex-wrap: nowrap;
+  width: max-content;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.df-manifest-button-row .btn {
+  white-space: nowrap;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.df-manifest-button-row .muted {
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+table.df-manifest-table.dense th,
+table.df-manifest-table.dense td {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+table.df-manifest-table .df-expand {
+  max-width: 220px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+table.df-manifest-table.dense td[data-label='Uploaded'] {
+  white-space: normal;
+}
+
+table.df-manifest-table.dense th:last-child,
+table.df-manifest-table.dense td[data-label='Challan, invoice, seal and signature'] {
+  width: 1%;
+}
+
+@media (max-width: 760px) {
+  .df-file-actions.df-manifest-button-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    max-width: 100%;
+    width: 100%;
+  }
+
+  .df-manifest-button-row .btn,
+  .df-manifest-button-row .muted {
+    width: 100%;
+    text-align: center;
+    white-space: normal;
+  }
+
+  .df-manifest-button-row .btn {
+    padding: 0 5px;
+    font-size: 10px;
+    height: 30px;
+    min-width: 0;
+  }
+
+  table.df-manifest-table.cards .df-expand {
+    max-width: 100%;
+  }
+
+  .df-manifest-saved-files {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  .df-manifest-saved-files .btn {
+    padding: 0 5px;
+    font-size: 10px;
+    height: 30px;
+  }
+}
+
+.df-trace {
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.df-item-list {
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+
+.df-item-list::-webkit-scrollbar {
+  height: 0;
+}
+
+.df-detail-cell .df-lines td:first-child {
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+@media (max-width: 760px) {
+  table.df-manifest-table.cards tbody td[data-label='Challan'] {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+  }
+
+  table.df-manifest-table.cards tbody td[data-label='Challan, invoice, seal and signature'],
+  table.df-challan-table.cards tbody td[data-label='Invoice and seal'] {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  table.df-manifest-table.cards tbody td[data-label='Challan, invoice, seal and signature']::before {
+    width: auto;
+    white-space: nowrap;
+    text-align: left;
+  }
+
+  table.df-manifest-table.cards tbody td[data-label='Challan, invoice, seal and signature'] .df-manifest-actions {
+    align-items: stretch;
+    justify-items: stretch;
+    width: 100%;
+  }
+
+  table.df-challan-table.cards tbody td[data-label='Invoice and seal'] .df-file-actions {
+    flex-direction: column;
+    align-items: flex-end;
+  }
+
+  table.df-manifest-table.cards tbody td[data-label='Challan, invoice, seal and signature'] .df-trace,
+  table.df-challan-table.cards tbody td[data-label='Invoice and seal'] .df-trace {
+    margin-top: 0;
+    text-align: right;
+  }
+}
+
+table.df-challan-table.dense th,
+table.df-challan-table.dense td {
+  white-space: normal;
+}
+
+table.df-challan-table .df-expand,
+table.df-challan-table td[data-label='Date'] {
+  white-space: nowrap;
+}
+
+table.df-manifest-table .df-expand {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.df-detail-cell::before {
+  display: none;
+}
+
+/* wraps the headings and period so the Download button stays on screen */
+table.df-invoice-table.dense th,
+table.df-invoice-table.dense td {
+  white-space: normal;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.df-central-card table.dense th,
+.df-central-card table.dense td {
+  white-space: normal;
+  overflow-wrap: break-word;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.df-central-card table.df-lines {
+  width: 100%;
+  min-width: 0;
+}
+
+.df-central-details,
+.df-central-labels {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.df-central-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.df-central-details[hidden] {
+  display: none;
+}
+
+.df-central-head .df-expand {
+  text-align: left;
+}
+
+.df-central-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+
+.df-central-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.df-central-head h2 {
+  margin: 0;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.df-central-step,
+.df-central-challan {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.df-central-challan {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.df-central-labels summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.df-qty {
+  width: 90px;
+}
+
+.df-assign {
+  max-width: 280px;
+}
+
 @media (max-width: 760px) {
   .df-head {
     flex-direction: column;
   }
 
   .df-vendor-filter,
-  .df-toolbar .search-box {
+  .df-toolbar .search-box,
+  .df-date-filter,
+  .df-date-filter .input {
     width: 100%;
   }
+}
+
+.df-invoice-bar {
+  padding: 12px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.df-challan-number {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.df-verified-tick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--success);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.df-verified-text {
+  color: var(--success-text);
+  font-weight: 600;
 }

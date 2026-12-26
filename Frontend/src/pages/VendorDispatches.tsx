@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api, downloadFile } from '../lib/api';
 import { useLive } from '../lib/live';
 import { formatDate } from '../lib/dates';
@@ -7,6 +7,7 @@ import { DispatchStatus, PoStatus, type DispatchStatusValue, type PoStatusValue 
 import { Modal } from '../components/Modal';
 import { ReceiptProgress, TableLoading } from '../components/TableFeedback';
 import { poDeadline } from '../lib/tat';
+import { InwardReport } from './InwardReport';
 
 interface PoRow {
   id: string;
@@ -84,6 +85,8 @@ function quantity(value: string | undefined) {
 
 /** Vendor dispatch page: compact purchase orders that open to enter quantities, one at a time or all together. */
 export function VendorDispatches() {
+  const [params, setParams] = useSearchParams();
+  const reportTab = params.get('tab') === 'report';
   const [rows, setRows] = useState<PoRow[] | null>(null);
   const [records, setRecords] = useState<DispatchRecord[]>([]);
   const [details, setDetails] = useState<Record<string, PoDetail>>({});
@@ -233,9 +236,22 @@ export function VendorDispatches() {
     <>
       <header className="page-head tone-teal">
         <h1>Dispatches</h1>
-        <p>Click a purchase order to enter the quantity to send. Dispatch that order on its own, or use Dispatch all for every order you entered a quantity for. Each dispatch gets an invoice.</p>
+        <p>{reportTab
+          ? 'Units received at the warehouse on your purchase-order GRNs, and which items those units were.'
+          : 'Click a purchase order to enter the quantity to send. Dispatch that order on its own, or use Dispatch all for every order you entered a quantity for. Each dispatch gets an invoice.'}</p>
       </header>
 
+      <div className="tabs" role="tablist" aria-label="Dispatch view" style={{ marginBottom: 18 }}>
+        <button type="button" role="tab" aria-selected={!reportTab} className={!reportTab ? 'tab active' : 'tab'} onClick={() => setParams({}, { replace: true })}>
+          Dispatches
+        </button>
+        <button type="button" role="tab" aria-selected={reportTab} className={reportTab ? 'tab active' : 'tab'} onClick={() => setParams({ tab: 'report' }, { replace: true })}>
+          Inward report
+        </button>
+      </div>
+
+      {reportTab ? <InwardReport key="PO" model="PO" embedded /> : (
+      <>
       <div className="tabs" role="tablist">
         {tabs.map(([v, label]) => (
           <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'tab active' : 'tab'} onClick={() => setView(v)}>
@@ -458,6 +474,9 @@ export function VendorDispatches() {
             </tbody>
           </table>
         </div>
+      )}
+
+      </>
       )}
 
       {pending && (

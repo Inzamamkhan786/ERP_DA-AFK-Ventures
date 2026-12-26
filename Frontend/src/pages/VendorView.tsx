@@ -37,6 +37,7 @@ export function VendorView() {
   const details: [string, string | null | undefined][] = vendor
     ? [
         ['Warehouse', vendor.warehouseName],
+        ['Address', vendor.address],
         ['GSTIN', vendor.gstin],
         ['GST %', vendor.gstPercent ? `${Number(vendor.gstPercent)}%` : null],
         ['TAT', vendor.tatDays === null ? null : `${vendor.tatDays} ${vendor.tatDays === 1 ? 'day' : 'days'}`],

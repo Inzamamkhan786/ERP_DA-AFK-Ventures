@@ -52,7 +52,7 @@ export function Vendors() {
     tat: (v) => v.tatDays,
     warehouse: (v) => v.warehouseName ?? '',
     category: (v) => v.category?.name ?? '',
-  }, { key: 'name', dir: 'asc' }, 'erp:sort:vendors');
+  }, { key: isAdmin ? 'warehouse' : 'name', dir: 'asc' }, 'erp:sort:vendors');
 
   return (
     <>
@@ -103,16 +103,29 @@ export function Vendors() {
         <>
           <div className="list-toolbar">
             <span className="muted">{query ? `${filtered.length} of ${vendors.length}` : vendors.length} vendors</span>
-            <input className="input search-box" type="search" aria-label="Search vendors" placeholder="Search name, phone, GSTIN or warehouse" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <input className="input search-box" type="search" aria-label="Search vendors" placeholder={isAdmin ? 'Search warehouse, vendor contact, phone or GSTIN' : 'Search name, phone, GSTIN or warehouse'} value={query} onChange={(e) => setQuery(e.target.value)} />
           </div>
-          <div className="mobile-sort"><SortBar sorting={sorting} options={[{ key: 'name', label: 'Vendor' }, { key: 'category', label: 'Category' }, { key: 'warehouse', label: 'Warehouse' }, { key: 'tat', label: 'TAT' }, { key: 'products', label: 'Products' }, { key: 'status', label: 'Status' }]} /></div>
+          <div className="mobile-sort"><SortBar sorting={sorting} options={isAdmin
+            ? [{ key: 'warehouse', label: 'Warehouse' }, { key: 'name', label: 'Vendor contact' }, { key: 'category', label: 'Category' }, { key: 'tat', label: 'TAT' }, { key: 'products', label: 'Products' }, { key: 'status', label: 'Status' }]
+            : [{ key: 'name', label: 'Vendor' }, { key: 'category', label: 'Category' }, { key: 'warehouse', label: 'Warehouse' }, { key: 'tat', label: 'TAT' }, { key: 'products', label: 'Products' }, { key: 'status', label: 'Status' }]} /></div>
           <div className="card table-wrap">
             <table className="cards nowrap">
               <thead><tr>
-                <SortTh label="Vendor" k="name" sorting={sorting} />
-                <th>Phone</th>
-                <SortTh label="Category" k="category" sorting={sorting} />
-                <SortTh label="Warehouse" k="warehouse" sorting={sorting} />
+                {isAdmin ? (
+                  <>
+                    <SortTh label="Warehouse" k="warehouse" sorting={sorting} />
+                    <SortTh label="Vendor contact" k="name" sorting={sorting} />
+                    <th>Phone</th>
+                    <SortTh label="Category" k="category" sorting={sorting} />
+                  </>
+                ) : (
+                  <>
+                    <SortTh label="Vendor" k="name" sorting={sorting} />
+                    <th>Phone</th>
+                    <SortTh label="Category" k="category" sorting={sorting} />
+                    <SortTh label="Warehouse" k="warehouse" sorting={sorting} />
+                  </>
+                )}
                 <SortTh label="TAT" k="tat" sorting={sorting} />
                 <SortTh label="Products" k="products" sorting={sorting} />
                 <SortTh label="Status" k="status" sorting={sorting} />
@@ -120,10 +133,21 @@ export function Vendors() {
               </tr></thead>
               <tbody>
                 {sorted.map((v) => <tr key={v.id}>
-                  <td><Link className="record-link" to={`/vendors/${v.id}`}>{v.name}</Link><span className="cell-subtext">{v.gstin || 'No GSTIN'}</span></td>
-                  <td>{v.phone || '—'}</td>
-                  <td>{v.category?.name || '—'}</td>
-                  <td>{v.warehouseName || '—'}</td>
+                  {isAdmin ? (
+                    <>
+                      <td>{v.warehouseName || '—'}</td>
+                      <td><Link className="record-link" to={`/vendors/${v.id}`}>{v.name}</Link><span className="cell-subtext">{v.gstin || 'No GSTIN'}</span></td>
+                      <td>{v.phone || '—'}</td>
+                      <td>{v.category?.name || '—'}</td>
+                    </>
+                  ) : (
+                    <>
+                      <td><Link className="record-link" to={`/vendors/${v.id}`}>{v.name}</Link><span className="cell-subtext">{v.gstin || 'No GSTIN'}</span></td>
+                      <td>{v.phone || '—'}</td>
+                      <td>{v.category?.name || '—'}</td>
+                      <td>{v.warehouseName || '—'}</td>
+                    </>
+                  )}
                   <td>{v.tatDays === null ? '—' : `${v.tatDays} ${v.tatDays === 1 ? 'day' : 'days'}`}</td>
                   <td>{v._count?.productLinks ?? 0}</td>
                   <td><span className={v.isActive ? 'status status-on' : 'status status-off'}>{v.isActive ? 'Active' : 'Disabled'}</span></td>

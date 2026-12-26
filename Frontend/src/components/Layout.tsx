@@ -36,6 +36,15 @@ const ICONS = {
   home: <path d="M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1V11Z" />,
   items: <path d="M21 8 12 3 3 8l9 5 9-5ZM3 8v8l9 5 9-5V8M12 13v8" />,
   orders: <path d="M7 3h10a2 2 0 0 1 2 2v16l-3-2-2 2-2-2-2 2-2-2-3 2V5a2 2 0 0 1 2-2Zm1 5h8M8 12h8" />,
+  /* parcel on its way: the vendor sends it straight to the customer */
+  send: <path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7Z" />,
+  /* bill with a rupee sign */
+  invoice: (
+    <>
+      <path d="M6 2h9l5 5v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Zm8 0v6h6" />
+      <path d="M9 11h6M9 14h6M9 11c4 0 4 6 0 6l4 3" />
+    </>
+  ),
   po: (
     <>
       <path d="M9 3h6a1 1 0 0 1 1 1v1h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2V4a1 1 0 0 1 1-1Z" />
@@ -95,9 +104,9 @@ const ICONS = {
 };
 
 /** A sidebar link with its icon in front of the label. */
-function NavItem({ to, icon, end, children }: { to: string; icon: keyof typeof ICONS; end?: boolean; children: string }) {
+function NavItem({ to, icon, end, active, children }: { to: string; icon: keyof typeof ICONS; end?: boolean; active?: boolean; children: string }) {
   return (
-    <NavLink to={to} end={end}>
+    <NavLink to={to} end={end} className={active ? 'active' : undefined} {...(active ? { 'aria-current': 'page' as const } : {})}>
       <svg className="nav-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         {ICONS[icon]}
       </svg>
@@ -112,9 +121,10 @@ export function Layout() {
   const navigate = useNavigate();
   const savedView = useWorkspaceView();
   const isVendor = user?.role === 'VENDOR';
+  const isStaff = Boolean(user && user.role !== 'VENDOR' && user.role !== 'WAREHOUSE');
   const dfPath = isDfPath(location.pathname);
-  const view: WorkspaceView = isVendor && dfPath ? 'DF' : savedView;
-  const dfView = isVendor && view === 'DF';
+  const view: WorkspaceView = dfPath ? 'DF' : (isVendor || isStaff) ? savedView : 'PO';
+  const dfView = (isVendor || isStaff) && view === 'DF';
 
   const leavingDf = useRef(false);
   const [viewLoading, setViewLoading] = useState<WorkspaceView | null>(null);
@@ -123,14 +133,17 @@ export function Layout() {
   const viewLoadingDone = useRef(0);
 
   useEffect(() => {
-    if (!isVendor) return;
+    if (!isVendor && !isStaff) return;
     if (dfPath) {
       // While the switch back to PO is leaving a DF page, keep the PO choice.
       if (!leavingDf.current && savedView !== 'DF') setWorkspaceView('DF');
     } else {
       leavingDf.current = false;
     }
-  }, [isVendor, dfPath, savedView]);
+  }, [isVendor, isStaff, dfPath, savedView]);
+
+  const onFinance = location.pathname === '/payments' || location.pathname === '/df/payments';
+  const showViewSwitch = isVendor || isStaff;
 
   const changeView = (next: WorkspaceView) => {
     if (next === view || viewLoading) return;
@@ -139,8 +152,8 @@ export function Layout() {
     setViewLoading(next);
     if (next === 'PO') leavingDf.current = true;
     setWorkspaceView(next);
-    if (next === 'DF') navigate('/df');
-    else if (dfPath) navigate('/');
+    if (next === 'DF') navigate(isStaff && onFinance ? '/df/payments' : '/df');
+    else if (dfPath) navigate(isStaff && onFinance ? '/payments' : '/');
     else leavingDf.current = false;
   };
 
@@ -189,6 +202,17 @@ export function Layout() {
   const [open, setOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const ppoEnabled = usePpoEnabled();
+  /** Centralised DF: goods on the way to the AFK warehouse. */
+  const [central, setCentral] = useState(0);
+  useEffect(() => {
+    if (user?.role !== 'ADMIN' && user?.role !== 'WAREHOUSE') return;
+    const refresh = () => {
+      void api<{ count: number }>('/df-central/pending').then((r) => setCentral(r.count)).catch(() => {});
+    };
+    refresh();
+    return subscribeLive(refresh);
+  }, [user?.role]);
+  const receivingLabel = central ? `Centralised Receiving (${central})` : 'Centralised Receiving';
   useEffect(() => {
     if (!ppoEnabled || (user?.role !== 'ADMIN' && user?.role !== 'VENDOR')) return;
     // admin: unread vendor replies; vendor: Pre Purchase Orders still waiting for its reply
@@ -217,12 +241,14 @@ export function Layout() {
   }, [user?.role, location.pathname, ppoEnabled]);
   const hidden = user?.role === 'ADMIN' ? user.hiddenNav ?? [] : [];
   const staffNav = STAFF_NAV.filter((item) => !hidden.includes(item.key) && (ppoEnabled || item.key !== 'pre-purchase-orders'));
+  const sharedNav = staffNav.filter((item) => item.key === 'items' || item.key === 'master-skus' || item.key === 'warehouse-stock' || item.key === 'vendors' || item.key === 'config');
   const pageName = location.pathname.startsWith('/items') ? 'Items' :
     location.pathname.startsWith('/master-skus') ? 'Master SKUs' :
     location.pathname.startsWith('/sales-orders') ? 'Sales orders' :
     location.pathname.startsWith('/pre-purchase-orders') ? 'Pre Purchase Orders' :
     location.pathname.startsWith('/purchase-orders') ? 'Purchase orders' :
     location.pathname.startsWith('/dispatches') ? (user?.role === 'VENDOR' ? 'Dispatches' : 'Inward') :
+    location.pathname.startsWith('/inward-report') || location.pathname.startsWith('/df/inward') ? 'Inward report' :
     location.pathname.startsWith('/grn-shortages') ? 'GRN shortages' :
     location.pathname.startsWith('/outwards') ? 'Outward' :
     location.pathname.startsWith('/warehouse-stock') ? 'Warehouse stock' :
@@ -232,10 +258,13 @@ export function Layout() {
     location.pathname.startsWith('/master-data') ? 'Master data' :
     location.pathname.startsWith('/settings') ? 'Settings' :
     location.pathname === '/df' ? 'Direct Fulfilment' :
-    location.pathname.startsWith('/df/challans') ? 'Challans' :
-    location.pathname.startsWith('/df/invoices') ? 'Weekly invoices' :
-    location.pathname.startsWith('/df/returns') ? 'Returns' :
-    location.pathname.startsWith('/df/payments') ? 'DF payments' : 'Overview';
+    location.pathname.startsWith('/df/centralised') ? 'Centralised Orders' :
+    location.pathname.startsWith('/df/receiving') ? 'Centralised Receiving' :
+    location.pathname.startsWith('/df/manifest') ? 'Self-Shipped Orders' :
+    location.pathname.startsWith('/df/challans') ? 'Self-Shipped Orders' :
+    location.pathname.startsWith('/df/invoices') ? 'Invoices' :
+    location.pathname.startsWith('/df/returns') ? 'Return' :
+    location.pathname.startsWith('/df/payments') ? (isStaff ? 'Finance' : 'Payments') : 'Overview';
 
   return (
     <div className="shell">
@@ -248,7 +277,7 @@ export function Layout() {
           </svg>
         </button>
         <Logo />
-        {isVendor && <ViewSwitch view={view} onChange={changeView} />}
+        {showViewSwitch && <ViewSwitch view={view} onChange={changeView} />}
         <ThemeToggle />
       </header>
       {open && <div className="scrim" onClick={() => setOpen(false)} />}
@@ -264,15 +293,51 @@ export function Layout() {
               <NavItem to="/grn-shortages" icon="shortage">GRN shortages</NavItem>
               <NavItem to="/outwards" icon="outward">Outward (GRN)</NavItem>
               <NavItem to="/warehouse-stock" icon="items">Warehouse stock</NavItem>
+              <span className="nav-group-label">Direct Fulfilment</span>
+              <NavItem to="/df/receiving" icon="truck">{receivingLabel}</NavItem>
+              <NavItem to="/df/inward" icon="truck">Inward report</NavItem>
             </>
-          ) : user?.role === 'VENDOR' && dfView ? (
+          ) : isVendor && dfView ? (
             <>
               <span className="nav-group-label">Direct Fulfilment</span>
               <NavItem to="/df" icon="home" end>Overview</NavItem>
-              <NavItem to="/df/challans" icon="po">Challans</NavItem>
-              <NavItem to="/df/invoices" icon="orders">Weekly invoices</NavItem>
-              <NavItem to="/df/returns" icon="outward">Returns</NavItem>
+              <NavItem to="/df/centralised" icon="po">Centralised Orders</NavItem>
+              <NavItem to="/df/inward" icon="truck">Inward report</NavItem>
+              <NavItem to="/df/manifest" icon="send">Self-Shipped Orders</NavItem>
+              <NavItem to="/df/invoices" icon="invoice">Invoices</NavItem>
+              <NavItem to="/df/returns" icon="outward">Return</NavItem>
               <NavItem to="/df/payments" icon="payments">Payments</NavItem>
+            </>
+          ) : user?.role === 'ACCOUNTS' && dfView ? (
+            <>
+              <span className="nav-group-label">Accounts</span>
+              <NavItem to="/df/invoices" icon="invoice">Invoices</NavItem>
+              <NavItem to="/df/returns" icon="outward">Return</NavItem>
+              <NavItem to="/df/payments" icon="payments">Finance</NavItem>
+            </>
+          ) : user?.role === 'ACCOUNTS' ? (
+            <>
+              <span className="nav-group-label">Accounts</span>
+              <NavItem to="/payments" icon="payments">Finance</NavItem>
+              <NavItem to="/purchase-orders" icon="po">Purchase Orders</NavItem>
+            </>
+          ) : isStaff && dfView ? (
+            <>
+              <span className="nav-group-label">Direct Fulfilment</span>
+              <NavItem to="/df" icon="home" end>DF overview</NavItem>
+              <NavItem to="/df/centralised" icon="po">Centralised Orders</NavItem>
+              {user?.role === 'ADMIN' && <NavItem to="/df/receiving" icon="truck">{receivingLabel}</NavItem>}
+              <NavItem to="/df/inward" icon="truck">Inward report</NavItem>
+              <NavItem to="/df/manifest" icon="send">Self-Shipped Orders</NavItem>
+              <NavItem to="/df/invoices" icon="invoice">Invoices</NavItem>
+              <NavItem to="/df/returns" icon="outward">Return</NavItem>
+              <NavItem to="/df/payments" icon="payments">Finance</NavItem>
+              {sharedNav.map((item, i) => (
+                <Fragment key={item.key}>
+                  {item.group !== sharedNav[i - 1]?.group && <span className="nav-group-label">{item.group}</span>}
+                  <NavItem to={item.to} icon={item.icon}>{item.label}</NavItem>
+                </Fragment>
+              ))}
             </>
           ) : user?.role === 'VENDOR' ? (
             <>
@@ -294,16 +359,6 @@ export function Layout() {
               </Fragment>
             ))
           )}
-          {user && user.role !== 'VENDOR' && user.role !== 'WAREHOUSE' && (
-            <>
-              <span className="nav-group-label">Direct Fulfilment</span>
-              <NavItem to="/df" icon="home" end>DF overview</NavItem>
-              <NavItem to="/df/challans" icon="po">DF challans</NavItem>
-              <NavItem to="/df/invoices" icon="orders">DF invoices</NavItem>
-              <NavItem to="/df/returns" icon="outward">DF returns</NavItem>
-              <NavItem to="/df/payments" icon="payments">DF payments</NavItem>
-            </>
-          )}
           <div className="nav-settings">
             <NavItem to="/settings" icon="settings">Settings</NavItem>
           </div>
@@ -322,15 +377,16 @@ export function Layout() {
       <div className="workspace">
         <div className="workspace-topbar">
           <div className="breadcrumb"><span>Workspace</span><span className="breadcrumb-divider">/</span><strong>{pageName}</strong></div>
-          <div className="topbar-right"><span className="topbar-user">{user?.name}</span>{isVendor && <ViewSwitch view={view} onChange={changeView} />}<ThemeToggle /></div>
+          <div className="topbar-right"><span className="topbar-user">{user?.name}</span>{showViewSwitch && <ViewSwitch view={view} onChange={changeView} />}<ThemeToggle /></div>
         </div>
         <main className="main" ref={main}><Outlet /></main>
       </div>
       {viewLoading && createPortal(
         <div className={viewLoadingLeaving ? 'view-loading is-leaving' : 'view-loading'} role="status" aria-live="polite">
           <div className="startup-content">
-            <img className="startup-mark" src="/startup-logo.png" alt="DA AFK" />
-            <p>{viewLoading === 'DF' ? 'Opening Direct Fulfilment' : 'Opening your PO workspace'}</p>
+            <img className="startup-mark startup-mark-light" src="/startup-logo.png" alt="DA AFK" />
+            <img className="startup-mark startup-mark-dark" src="/da-afk-logo.png" alt="DA AFK" />
+            <p>{viewLoading === 'DF' ? (isStaff && onFinance ? 'Opening DF payments' : 'Opening Direct Fulfilment') : (isStaff && onFinance ? 'Opening PO finance' : 'Opening your PO workspace')}</p>
             <div className="startup-track" aria-hidden="true"><span></span></div>
           </div>
         </div>,

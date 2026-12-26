@@ -56,6 +56,8 @@ model Vendor {
   warehouseName String?
   phone         String?  @unique
   gstin         String?  @unique
+  /// Printed under the vendor's name on Direct Fulfilment challans.
+  address       String?
   gstPercent    Decimal? @db.Decimal(5, 2)
   /// Turnaround time: days the vendor promised to make and send an order. A PO must be raised this many days before its expected date.
   tatDays       Int?
@@ -76,8 +78,12 @@ model Vendor {
   users        User[]
   dfChallans   DfChallan[]
   dfInvoices   DfInvoice[]
+  dfCentralAssignments DfCentralAssignment[]
   dfReturns    DfReturn[]
   dfPayments   DfPayment[]
+  dfManifestUploads DfManifestUpload[]
+  dfManifestLines   DfManifestLine[]
+  dfUploadedInvoices DfUploadedInvoice[]
 
   @@index([categoryId])
   @@index([marketplaceId])
@@ -550,15 +556,100 @@ model DfChallan {
   invoiceId   String?
   createdById String?
   createdAt   DateTime @default(now())
+  /// SELF_SHIPPED: the vendor labels the product and sends it directly to the customer.
+  model       String   @default("SELF_SHIPPED")
+  /// Invoice ID generated when the vendor uploads an invoice. Challans billed on the same invoice share it.
+  invoiceTraceNumber String?
+  uploadedInvoiceFileName   String?
+  uploadedInvoiceStoredName String?
+  uploadedInvoiceMimeType   String?
+  uploadedInvoiceAt         DateTime?
+  sealFileName   String?
+  sealStoredName String?
+  sealMimeType   String?
+  sealUploadedAt DateTime?
+  /// Signature uploaded by the vendor. The challan can be downloaded only after this is uploaded, and it is printed in the signature box.
+  signatureFileName   String?
+  signatureStoredName String?
+  signatureMimeType   String?
+  signatureUploadedAt DateTime?
 
   vendor  Vendor          @relation(fields: [vendorId], references: [id])
   invoice DfInvoice?      @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
   lines   DfChallanLine[]
+  manifestLines DfManifestLine[]
+  centralAssignments DfCentralAssignment[]
+  uploadedInvoices DfUploadedInvoiceChallan[]
+  /// Centralised only: when the AFK warehouse counted the goods, and when AFK labelled and shipped them.
+  receivedAt   DateTime?
+  receivedById String?
+  shippedAt    DateTime?
 
   @@unique([vendorId, number])
   @@index([vendorId, challanDate])
   @@index([invoiceId])
+  @@index([invoiceTraceNumber])
   @@map("df_challans")
+}
+
+/// Excel file the vendor uploads for Self-Shipped Direct Fulfilment. Its rows become the manifest.
+model DfManifestUpload {
+  id          String   @id @default(uuid())
+  vendorId    String
+  fileName    String
+  sheetName   String
+  imported    Int      @default(0)
+  skipped     Int      @default(0)
+  duplicates  Int      @default(0)
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  vendor Vendor           @relation(fields: [vendorId], references: [id])
+  lines  DfManifestLine[]
+
+  @@index([vendorId])
+  @@map("df_manifest_uploads")
+}
+
+/// One customer order row on a Self-Shipped manifest.
+model DfManifestLine {
+  id          String    @id @default(uuid())
+  uploadId    String
+  vendorId    String
+  rowNumber   Int
+  orderDate   DateTime? @db.Date
+  orderId     String
+  asin        String?
+  sku         String
+  masterSku   String?
+  category    String?
+  qty         Int
+  trackingId  String?
+  productId   String?
+  rate        Decimal?  @db.Decimal(12, 2)
+  /// Identifies the same order row across repeated uploads.
+  sourceKey   String
+  challanId   String?
+  createdAt   DateTime  @default(now())
+  /// Pieces on this order that matched the Amazon orders file.
+  verifiedQty Int       @default(0)
+  /// Pieces of this order already included on an uploaded invoice.
+  invoicedQty Int       @default(0)
+  /// Why some or all pieces are not verified. Empty when the whole order matches Amazon.
+  verifyRemark String?
+  verifiedAt  DateTime?
+  /// Invoice ID the team writes on the Amazon orders file for this order.
+  invoiceId   String?
+
+  upload  DfManifestUpload @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+  vendor  Vendor           @relation(fields: [vendorId], references: [id])
+  challan DfChallan?       @relation(fields: [challanId], references: [id], onDelete: SetNull)
+
+  @@unique([vendorId, sourceKey])
+  @@index([uploadId])
+  @@index([vendorId, challanId])
+  @@index([challanId])
+  @@map("df_manifest_lines")
 }
 
 model DfChallanLine {
@@ -571,11 +662,146 @@ model DfChallanLine {
   /// Vendor Wh TP without GST.
   rate      Decimal @db.Decimal(12, 2)
   amount    Decimal @db.Decimal(14, 2)
+  /// Centralised only: units the AFK warehouse actually received. The vendor is billed for these.
+  receivedQty Int?
 
   challan DfChallan @relation(fields: [challanId], references: [id], onDelete: Cascade)
 
   @@index([challanId])
   @@map("df_challan_lines")
+}
+
+/// Order file AFK uploads for Centralised Direct Fulfilment.
+model DfCentralUpload {
+  id          String   @id @default(uuid())
+  fileName    String
+  sheetName   String
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  lines       DfCentralLine[]
+  assignments DfCentralAssignment[]
+
+  @@map("df_central_uploads")
+}
+
+/// One customer order row on a Centralised upload.
+model DfCentralLine {
+  id         String    @id @default(uuid())
+  uploadId   String
+  rowNumber  Int
+  orderDate  DateTime? @db.Date
+  orderId    String
+  asin       String?
+  sku        String
+  qty        Int
+  trackingId String?
+  productId  String?
+  sourceKey  String    @unique
+
+  upload DfCentralUpload @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+
+  @@index([uploadId])
+  @@map("df_central_lines")
+}
+
+/// Units of one SKU that the system (or AFK) has given to a vendor.
+model DfCentralAssignment {
+  id        String   @id @default(uuid())
+  uploadId  String
+  vendorId  String?
+  productId String?
+  sku       String
+  asin      String?
+  qty       Int
+  rate      Decimal? @db.Decimal(12, 2)
+  /// UNASSIGNED, PENDING (waiting for the vendor) or ACCEPTED.
+  status    String
+  /// Why the units have no vendor yet.
+  note      String?
+  /// Vendors that declined these units, so they are not offered them again.
+  declinedVendorIds String[] @default([])
+  challanId String?
+  createdAt DateTime @default(now())
+
+  upload  DfCentralUpload @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+  vendor  Vendor?         @relation(fields: [vendorId], references: [id])
+  challan DfChallan?      @relation(fields: [challanId], references: [id], onDelete: SetNull)
+
+  @@index([uploadId])
+  @@index([vendorId, status])
+  @@index([challanId])
+  @@map("df_central_assignments")
+}
+
+/// Amazon orders file Admin uploads to verify Self-Shipped challans.
+model DfAmazonUpload {
+  id          String   @id @default(uuid())
+  fileName    String
+  sheetName   String
+  imported    Int      @default(0)
+  duplicates  Int      @default(0)
+  /// Original Excel or CSV kept so Admin can download the uploaded Amazon orders file.
+  storedName  String?
+  mimeType    String?
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  lines DfAmazonLine[]
+
+  @@map("df_amazon_uploads")
+}
+
+/// One Amazon order row used to verify a Self-Shipped challan.
+model DfAmazonLine {
+  id         String  @id @default(uuid())
+  uploadId   String
+  rowNumber  Int
+  orderId    String
+  trackingId String?
+  sku        String?
+  asin       String?
+  qty        Int
+  sourceKey  String  @unique
+  /// Invoice ID the team adds on the Amazon orders sheet. Rows on the same invoice share it.
+  invoiceId  String?
+
+  upload DfAmazonUpload @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([uploadId])
+  @@map("df_amazon_lines")
+}
+
+/// One invoice file the vendor uploaded. A Self-Shipped challan can be on more than one invoice when later Amazon files verify more pieces.
+model DfUploadedInvoice {
+  id         String   @id @default(uuid())
+  traceNumber String  @unique
+  vendorId   String
+  fileName   String
+  storedName String
+  mimeType   String
+  uploadedAt DateTime @default(now())
+  units      Int
+  total      Decimal  @db.Decimal(14, 2)
+
+  vendor   Vendor                     @relation(fields: [vendorId], references: [id])
+  challans DfUploadedInvoiceChallan[]
+
+  @@index([vendorId, uploadedAt])
+  @@map("df_uploaded_invoices")
+}
+
+model DfUploadedInvoiceChallan {
+  invoiceId String
+  challanId String
+
+  invoice DfUploadedInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  challan DfChallan         @relation(fields: [challanId], references: [id], onDelete: Cascade)
+
+  @@id([invoiceId, challanId])
+  @@index([challanId])
+  @@map("df_uploaded_invoice_challans")
 }
 
 /// Weekly Direct Fulfilment invoice, created on Saturday for the challans of that week.
@@ -642,7 +868,10 @@ model DfPayment {
   id          String   @id @default(uuid())
   seq         Int      @unique @default(autoincrement())
   vendorId    String
+  /// The uploaded invoice this payment settles.
+  invoiceTraceNumber String?
   amount      Decimal  @db.Decimal(14, 2)
+  /// Damaged return value adjusted against the same invoice.
   deduction   Decimal  @default(0) @db.Decimal(14, 2)
   utr         String
   paidAt      DateTime @default(now())
@@ -653,6 +882,7 @@ model DfPayment {
   vendor Vendor @relation(fields: [vendorId], references: [id])
 
   @@index([vendorId])
+  @@index([invoiceTraceNumber])
   @@map("df_payments")
 }
 

@@ -20,6 +20,8 @@ import { paymentsRouter } from './modules/payments/payments.routes.js';
 import { segregationRouter } from './modules/segregation/segregation.routes.js';
 import { settingsRouter } from './modules/settings/settings.routes.js';
 import { dfRouter } from './modules/df/df.routes.js';
+import { centralRouter } from './modules/df/central.routes.js';
+import { inwardReportRouter } from './modules/inward-report/inward-report.routes.js';
 
 export const app = express();
 
@@ -54,6 +56,8 @@ app.use('/api/payments', paymentsRouter);
 app.use('/api/segregation', segregationRouter);
 app.use('/api/settings', settingsRouter);
 app.use('/api/df', dfRouter);
+app.use('/api/df-central', centralRouter);
+app.use('/api/inward-report', inwardReportRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

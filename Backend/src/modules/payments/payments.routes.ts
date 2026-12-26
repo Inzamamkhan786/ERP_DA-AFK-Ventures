@@ -162,7 +162,7 @@ paymentsRouter.get(
     }));
 
     res.json({
-      canPay: req.user!.role === 'ADMIN' || req.user!.role === 'ACCOUNTS',
+      canPay: req.user!.role === 'ACCOUNTS',
       totals: {
         paid: money(purchaseOrders.reduce((n, p) => n + p.paid, 0)),
         outstanding: sum(purchaseOrders.map((p) => p.outstanding)),
@@ -186,7 +186,7 @@ const paySchema = z.object({
 /** Record one bank transfer against a GRN. Partial amounts are allowed until the GRN is fully paid. */
 paymentsRouter.post(
   '/',
-  requireRole('ADMIN', 'ACCOUNTS'),
+  requireRole('ACCOUNTS'),
   validate(paySchema),
   asyncHandler(async (req, res) => {
     const body = req.body as z.infer<typeof paySchema>;

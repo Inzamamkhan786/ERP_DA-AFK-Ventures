@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api, downloadFile } from '../lib/api';
 import { useLive } from '../lib/live';
 import { formatDate } from '../lib/dates';
@@ -7,6 +7,7 @@ import { useAuth } from '../auth/AuthContext';
 import { DispatchStatus, type DispatchStatusValue } from '../components/PoStatus';
 import { SortBar, SortTh, useSort } from '../components/sorting';
 import { ReceiptProgress, TableLoading } from '../components/TableFeedback';
+import { InwardReport } from './InwardReport';
 
 interface DispatchRow {
   id: string;
@@ -44,6 +45,8 @@ export function Dispatches() {
   const grnWords = isVendor || role === 'WAREHOUSE';
   // the warehouse has no access to purchase orders, so the PO number is shown without a link
   const canOpenPo = role !== 'WAREHOUSE';
+  const [params, setParams] = useSearchParams();
+  const reportTab = params.get('tab') === 'report';
   const [rows, setRows] = useState<DispatchRow[] | null>(null);
   const [view, setView] = useState<View>('IN_TRANSIT');
   const [pivot, setPivot] = useState<Pivot>('vendor');
@@ -139,12 +142,25 @@ export function Dispatches() {
       <header className="page-head tone-teal">
         <h1>{isVendor ? 'Dispatches' : 'Inward'}</h1>
         <p>
-          {isVendor
-            ? 'Shipments you have sent to the DA AFK main warehouse. To send more, open a purchase order under Open orders.'
-            : 'Shipments vendors have sent to the main warehouse. Switch the pivot to review by vendor or by purchase order, then open a dispatch to GRN what arrived.'}
+          {reportTab
+            ? 'Units received at the warehouse on purchase-order GRNs, and which items those units were.'
+            : isVendor
+              ? 'Shipments you have sent to the DA AFK main warehouse. To send more, open a purchase order under Open orders.'
+              : 'Shipments vendors have sent to the main warehouse. Switch the pivot to review by vendor or by purchase order, then open a dispatch to GRN what arrived.'}
         </p>
       </header>
 
+      <div className="tabs" role="tablist" aria-label="Inward view" style={{ marginBottom: 18 }}>
+        <button type="button" role="tab" aria-selected={!reportTab} className={!reportTab ? 'tab active' : 'tab'} onClick={() => setParams({}, { replace: true })}>
+          GRN
+        </button>
+        <button type="button" role="tab" aria-selected={reportTab} className={reportTab ? 'tab active' : 'tab'} onClick={() => setParams({ tab: 'report' }, { replace: true })}>
+          Inward report
+        </button>
+      </div>
+
+      {reportTab ? <InwardReport key="PO" model="PO" embedded /> : (
+      <>
       <div className="tabs" role="tablist">
         {tabs.map(([v, label]) => (
           <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'tab active' : 'tab'} onClick={() => setView(v)}>
@@ -286,6 +302,8 @@ export function Dispatches() {
             );
           })}
         </div>
+      )}
+      </>
       )}
     </>
   );

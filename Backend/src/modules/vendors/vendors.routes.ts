@@ -16,6 +16,7 @@ const text = z.string().trim().nullish().transform((v) => v || null);
 const schema = z.object({
   name: z.string().trim().min(1),
   warehouseName: text,
+  address: text,
   gstin: z
     .string()
     .trim()

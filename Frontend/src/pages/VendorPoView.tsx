@@ -78,7 +78,7 @@ export function VendorPoView() {
   const role = useAuth().user?.role;
   const isVendor = role === 'VENDOR';
   const canRaise = role === 'ADMIN';
-  const canPay = role === 'ADMIN' || role === 'ACCOUNTS';
+  const canPay = role === 'ACCOUNTS';
   // the vendor sends its own dispatches; our team can record one for a vendor that does not use its login
   const canDispatch = isVendor || role === 'ADMIN' || role === 'PURCHASE';
   const [po, setPo] = useState<Po | null>(null);

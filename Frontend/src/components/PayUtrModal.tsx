@@ -6,7 +6,7 @@ const money = (n: number | null) => (n === null ? '—' : n.toLocaleString('en-I
 
 const todayIst = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
-/** Accounts / Admin enter the bank UTR after paying a vendor for one GRN. */
+/** Accounts enter the bank UTR after paying a vendor for one GRN. */
 export function PayUtrModal({
   grnId,
   grnNumber,

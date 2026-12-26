@@ -1,24 +1,25 @@
 import { createReadStream } from 'node:fs';
 import { access } from 'node:fs/promises';
+import path from 'node:path';
 import { Router } from 'express';
 import type { Request } from 'express';
 import { z } from 'zod';
+import type { Prisma } from '../../generated/prisma/client.js';
 import { prisma } from '../../shared/db.js';
 import { badRequest, forbidden, notFound } from '../../shared/errors.js';
 import { asyncHandler, requireAuth, requireRole, validate } from '../../shared/middleware.js';
 import {
-  challanRange,
   dfDocumentPath,
-  periodText,
   round2,
   writeChallanPdf,
-  writeDfInvoicePdf,
-  type InvoiceLine,
 } from '../../shared/df-documents.js';
+import { selfShippedRouter } from './self-shipped.routes.js';
+import { challanReadyToInvoice, invoiceableQty } from './self-shipped-verify.js';
 
 export const dfRouter = Router();
 
 dfRouter.use(requireAuth, requireRole('ADMIN', 'SALES', 'PURCHASE', 'ACCOUNTS', 'VENDOR'));
+dfRouter.use('/self-shipped', selfShippedRouter);
 
 const STAFF_WRITERS = ['ADMIN', 'PURCHASE', 'ACCOUNTS'] as const;
 
@@ -38,20 +39,6 @@ const utcDate = (value: string) => new Date(`${value}T00:00:00.000Z`);
 const dateOnly = (date: Date) => date.toISOString().slice(0, 10);
 const todayIst = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
-/** Saturday that ends the Sunday-to-Saturday week containing this date. */
-function weekEndOf(date: Date) {
-  const end = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-  const day = end.getUTCDay();
-  end.setUTCDate(end.getUTCDate() + ((6 - day + 7) % 7));
-  return end;
-}
-
-function weekStartOf(end: Date) {
-  const start = new Date(end);
-  start.setUTCDate(start.getUTCDate() - 6);
-  return start;
-}
-
 function vendorName(vendor: { name: string; warehouseName: string | null }) {
   return vendor.warehouseName || vendor.name;
 }
@@ -65,88 +52,20 @@ function initials(name: string) {
 
 const gstOf = (value: unknown) => (value === null || value === undefined ? 5 : Number(value));
 
+/** Self-Shipped challans, and Centralised ones the warehouse has accepted. */
+const isChallan = { OR: [{ model: 'SELF_SHIPPED' }, { receivedAt: { not: null }, status: 'CONFIRMED' }] };
+
+/** What the vendor is billed for: on a Centralised challan, only the units the warehouse received. */
+function billable(line: { qty: number; receivedQty: number | null; rate: unknown; amount: unknown }) {
+  if (line.receivedQty === null) return { qty: line.qty, amount: Number(line.amount) };
+  return { qty: line.receivedQty, amount: round2(line.receivedQty * Number(line.rate)) };
+}
+
 function masterSkuOf(product: { sku: string; masterSku: string | null; styleId: string | null }) {
   if (product.styleId) return product.styleId;
   if (product.masterSku && product.masterSku !== product.sku) return product.masterSku;
   const dash = product.sku.lastIndexOf('-');
   return dash > 0 ? product.sku.slice(0, dash) : product.sku;
-}
-
-function descriptionOf(category: string | null, name: string | null) {
-  const text = (name ?? '').toLowerCase();
-  if (/\bshort kurti\b|\bshort top\b/.test(text)) return 'Short Kurti and Top';
-  if (/\bkurti\b/.test(text)) return /\bset\b/.test(text) ? 'Kurti Set' : 'Kurti';
-  if (/\bkurta\b/.test(text)) return /\bset\b/.test(text) ? 'Kurta Set' : 'Kurta';
-  if (category && category.toLowerCase() !== 'clothing') return category;
-  return category || 'Ready Made Garments';
-}
-
-async function hsnFor(skus: string[]) {
-  if (!skus.length) return new Map<string, string>();
-  const products = await prisma.product.findMany({
-    where: { OR: [{ masterSku: { in: skus } }, { styleId: { in: skus } }, { sku: { in: skus } }] },
-    select: { id: true, sku: true, masterSku: true, styleId: true },
-  });
-  const lines = await prisma.purchaseOrderLine.findMany({
-    where: { productId: { in: products.map((product) => product.id) }, hsn: { not: null } },
-    select: { productId: true, hsn: true },
-  });
-  const byProduct = new Map(lines.map((line) => [line.productId!, line.hsn!]));
-  const result = new Map<string, string>();
-  for (const product of products) {
-    const hsn = byProduct.get(product.id);
-    if (!hsn) continue;
-    result.set(product.sku, hsn);
-    if (product.masterSku && !result.has(product.masterSku)) result.set(product.masterSku, hsn);
-    if (product.styleId && !result.has(product.styleId)) result.set(product.styleId, hsn);
-  }
-  return result;
-}
-
-/**
- * Creates the Saturday invoice for every Sunday-to-Saturday week that has ended and has challans
- * not yet on an invoice. Challans added later to a week that already has an invoice join that invoice.
- */
-export async function generateDueDfInvoices(vendorId?: string) {
-  const today = utcDate(todayIst());
-  const pending = await prisma.dfChallan.findMany({
-    where: { invoiceId: null, status: 'CONFIRMED', ...(vendorId ? { vendorId } : {}) },
-    select: { id: true, vendorId: true, challanDate: true },
-    orderBy: { challanDate: 'asc' },
-  });
-  const groups = new Map<string, { vendorId: string; end: Date; ids: string[] }>();
-  for (const challan of pending) {
-    const end = weekEndOf(challan.challanDate);
-    if (end > today) continue;
-    const key = `${challan.vendorId}:${dateOnly(end)}`;
-    const group = groups.get(key) ?? { vendorId: challan.vendorId, end, ids: [] };
-    group.ids.push(challan.id);
-    groups.set(key, group);
-  }
-
-  for (const group of groups.values()) {
-    await prisma.$transaction(async (tx) => {
-      let invoice = await tx.dfInvoice.findUnique({
-        where: { vendorId_periodEnd: { vendorId: group.vendorId, periodEnd: group.end } },
-      });
-      if (!invoice) {
-        const last = await tx.dfInvoice.findFirst({ orderBy: { seq: 'desc' }, select: { seq: true } });
-        invoice = await tx.dfInvoice.create({
-          data: {
-            number: String((last?.seq ?? 0) + 1),
-            vendorId: group.vendorId,
-            periodStart: weekStartOf(group.end),
-            periodEnd: group.end,
-            invoiceDate: group.end,
-          },
-        });
-      }
-      await tx.dfChallan.updateMany({
-        where: { id: { in: group.ids }, invoiceId: null },
-        data: { invoiceId: invoice.id },
-      });
-    });
-  }
 }
 
 async function challanPdf(id: string) {
@@ -162,91 +81,16 @@ async function challanPdf(id: string) {
     brand: challan.brand,
     vendorName: vendorName(challan.vendor),
     gstin: challan.vendor.gstin,
+    address: challan.vendor.address,
+    selfShipped: challan.model === 'SELF_SHIPPED',
+    phone: challan.vendor.phone,
+    sealFile: challan.sealStoredName ? path.join(path.dirname(dfDocumentPath('x')), 'self-shipped', path.basename(challan.sealStoredName)) : null,
+    signatureFile: challan.signatureStoredName ? path.join(path.dirname(dfDocumentPath('x')), 'self-shipped', path.basename(challan.signatureStoredName)) : null,
     gstPercent: gstOf(challan.vendor.gstPercent),
-    lines: challan.lines.map((line) => ({
-      masterSku: line.masterSku,
-      asin: line.asin,
-      qty: line.qty,
-      rate: Number(line.rate),
-      amount: Number(line.amount),
-    })),
-  });
-}
-
-async function invoicePdf(id: string) {
-  const invoice = await prisma.dfInvoice.findUnique({
-    where: { id },
-    include: {
-      vendor: true,
-      challans: { orderBy: [{ challanDate: 'asc' }, { seq: 'asc' }], include: { lines: true } },
-    },
-  });
-  if (!invoice) throw notFound('Invoice not found');
-  const gstPercent = gstOf(invoice.vendor.gstPercent);
-  const skus = [...new Set(invoice.challans.flatMap((challan) => challan.lines.map((line) => line.masterSku)))];
-  const [hsn, products] = await Promise.all([
-    hsnFor(skus),
-    prisma.product.findMany({
-      where: { OR: [{ masterSku: { in: skus } }, { styleId: { in: skus } }, { sku: { in: skus } }] },
-      select: { sku: true, masterSku: true, styleId: true, category: true, name: true },
-    }),
-  ]);
-  const productBySku = new Map<string, { category: string | null; name: string | null }>();
-  for (const product of products) {
-    productBySku.set(product.sku, product);
-    if (product.masterSku && !productBySku.has(product.masterSku)) productBySku.set(product.masterSku, product);
-    if (product.styleId && !productBySku.has(product.styleId)) productBySku.set(product.styleId, product);
-  }
-
-  const groups = new Map<string, InvoiceLine & { challanNumbers: string[]; from: Date; to: Date }>();
-  for (const challan of invoice.challans) {
-    for (const line of challan.lines) {
-      if (line.qty <= 0) continue;
-      const product = productBySku.get(line.masterSku);
-      const description = descriptionOf(product?.category ?? null, product?.name ?? null);
-      const code = hsn.get(line.masterSku) || '6204';
-      const rate = Number(line.rate);
-      const key = `${description}|${code}|${rate}`;
-      const group = groups.get(key) ?? {
-        description,
-        hsn: code,
-        gstPercent,
-        qty: 0,
-        rate,
-        amount: 0,
-        challans: '',
-        period: '',
-        challanNumbers: [],
-        from: challan.challanDate,
-        to: challan.challanDate,
-      };
-      group.qty += line.qty;
-      group.amount = round2(group.amount + Number(line.amount));
-      if (!group.challanNumbers.includes(challan.number)) group.challanNumbers.push(challan.number);
-      if (challan.challanDate < group.from) group.from = challan.challanDate;
-      if (challan.challanDate > group.to) group.to = challan.challanDate;
-      groups.set(key, group);
-    }
-  }
-  const lines = [...groups.values()].map((group) => ({
-    description: group.description,
-    hsn: group.hsn,
-    gstPercent: group.gstPercent,
-    qty: group.qty,
-    rate: group.rate,
-    amount: group.amount,
-    challans: challanRange(group.challanNumbers),
-    period: periodText(group.from, group.to),
-  }));
-
-  return writeDfInvoicePdf({
-    id: invoice.id,
-    number: invoice.number,
-    invoiceDate: invoice.invoiceDate,
-    vendorName: vendorName(invoice.vendor),
-    gstin: invoice.vendor.gstin,
-    gstPercent,
-    lines,
+    // A Centralised challan shows the quantity the warehouse accepted.
+    lines: challan.lines
+      .map((line) => ({ masterSku: line.masterSku, asin: line.asin, rate: Number(line.rate), ...billable(line) }))
+      .filter((line) => line.qty > 0),
   });
 }
 
@@ -331,14 +175,14 @@ dfRouter.get(
   '/challans',
   asyncHandler(async (req, res) => {
     const own = await ownVendorId(req);
-    await generateDueDfInvoices(own ?? undefined);
     const challans = await prisma.dfChallan.findMany({
-      where: vendorFilter(own, req.query.vendorId),
+      where: { ...vendorFilter(own, req.query.vendorId), ...isChallan },
       orderBy: [{ challanDate: 'desc' }, { seq: 'desc' }],
       include: {
         vendor: { select: { id: true, name: true, warehouseName: true, gstPercent: true } },
         invoice: { select: { id: true, number: true } },
         lines: { orderBy: { masterSku: 'asc' } },
+        manifestLines: { select: { orderId: true }, orderBy: { orderId: 'asc' } },
       },
     });
     res.json({
@@ -365,6 +209,12 @@ dfRouter.get(
             rate: Number(line.rate),
             amount: Number(line.amount),
           })),
+          model: challan.model,
+          invoiceTraceNumber: challan.invoiceTraceNumber,
+          uploadedInvoiceFileName: challan.uploadedInvoiceFileName,
+          sealFileName: challan.sealFileName,
+          orderIds: [...new Set(challan.manifestLines.map((line) => line.orderId))],
+          fromManifest: challan.manifestLines.length > 0,
         };
       }),
     });
@@ -449,7 +299,6 @@ dfRouter.post(
         lines: { create: lines },
       },
     });
-    await generateDueDfInvoices(vendorId);
     res.status(201).json({ id: challan.id, number: challan.number, status: challan.status });
   }),
 );
@@ -460,60 +309,173 @@ dfRouter.get(
     const own = await ownVendorId(req);
     const challan = await prisma.dfChallan.findFirst({
       where: { id: String(req.params.id), ...(own ? { vendorId: own } : {}) },
-      select: { id: true, number: true },
+      select: { id: true, number: true, model: true, status: true, receivedAt: true, sealStoredName: true, signatureStoredName: true },
     });
     if (!challan) throw notFound('Challan not found');
+    if (challan.model === 'CENTRALISED' && (!challan.receivedAt || challan.status === 'NOT_RECEIVED')) {
+      throw badRequest('The AFK warehouse has to accept the quantity first.');
+    }
+    if (!challan.sealStoredName && !challan.signatureStoredName) throw badRequest('Upload the seal or signature for this challan first. The challan can be downloaded after that.');
     const stored = await challanPdf(challan.id);
     await sendPdf(res, stored, `Challan-${challan.number}.pdf`);
   }),
 );
 
+/** Challans billed on the same uploaded invoice carry the same invoice ID. */
+function byInvoice<T extends { id: string; invoiceTraceNumber: string | null }>(challans: T[]) {
+  const groups = new Map<string, T[]>();
+  for (const challan of challans) {
+    const key = challan.invoiceTraceNumber ?? challan.id;
+    groups.set(key, [...(groups.get(key) ?? []), challan]);
+  }
+  return [...groups.values()];
+}
+
+function totalsOf(challans: { lines: Parameters<typeof billable>[0][] }[], gstPercent: unknown) {
+  const billed = challans.flatMap((challan) => challan.lines.map(billable));
+  const taxable = round2(billed.reduce((sum, line) => sum + line.amount, 0));
+  return { units: billed.reduce((sum, line) => sum + line.qty, 0), total: round2(taxable + (taxable * gstOf(gstPercent)) / 100) };
+}
+
+/** The invoices vendors uploaded from their own books, each with its unique invoice ID. */
 dfRouter.get(
   '/invoices',
   asyncHandler(async (req, res) => {
     const own = await ownVendorId(req);
-    await generateDueDfInvoices(own ?? undefined);
-    const invoices = await prisma.dfInvoice.findMany({
+    const invoices = await prisma.dfUploadedInvoice.findMany({
       where: vendorFilter(own, req.query.vendorId),
-      orderBy: [{ periodEnd: 'desc' }, { seq: 'desc' }],
+      orderBy: { uploadedAt: 'desc' },
       include: {
-        vendor: { select: { id: true, name: true, warehouseName: true, gstPercent: true } },
-        challans: { orderBy: [{ challanDate: 'asc' }, { seq: 'asc' }], include: { lines: true } },
+        vendor: { select: { id: true, name: true, warehouseName: true } },
+        challans: {
+          include: { challan: { select: { id: true, number: true, model: true, challanDate: true } } },
+          orderBy: { challan: { number: 'asc' } },
+        },
       },
     });
     res.json({
-      invoices: invoices.map((invoice) => {
-        const taxable = round2(invoice.challans.reduce((sum, challan) => sum + challan.lines.reduce((n, line) => n + Number(line.amount), 0), 0));
-        const tax = round2((taxable * gstOf(invoice.vendor.gstPercent)) / 100);
-        return {
-          id: invoice.id,
-          number: invoice.number,
-          periodStart: dateOnly(invoice.periodStart),
-          periodEnd: dateOnly(invoice.periodEnd),
-          invoiceDate: dateOnly(invoice.invoiceDate),
-          vendor: { id: invoice.vendor.id, name: vendorName(invoice.vendor) },
-          challans: invoice.challans.map((challan) => ({ id: challan.id, number: challan.number, challanDate: dateOnly(challan.challanDate) })),
-          units: invoice.challans.reduce((sum, challan) => sum + challan.lines.reduce((n, line) => n + line.qty, 0), 0),
-          taxable,
-          tax,
-          total: Math.round(taxable + tax),
-        };
-      }),
+      invoices: invoices.map((invoice) => ({
+        challanId: invoice.challans[0]?.challan.id ?? invoice.id,
+        challanNumbers: invoice.challans.map((row) => row.challan.number),
+        challans: invoice.challans.map((row) => ({
+          id: row.challan.id,
+          number: row.challan.number,
+          model: row.challan.model,
+          challanDate: dateOnly(row.challan.challanDate),
+        })),
+        models: [...new Set(invoice.challans.map((row) => row.challan.model))],
+        traceNumber: invoice.traceNumber,
+        fileName: invoice.fileName,
+        uploadedAt: invoice.uploadedAt,
+        vendor: { id: invoice.vendor.id, name: vendorName(invoice.vendor) },
+        units: invoice.units,
+        total: Number(invoice.total),
+      })),
     });
   }),
 );
 
+/** The vendor's challans that are ready to be invoiced. */
 dfRouter.get(
-  '/invoices/:id/pdf',
+  '/invoices/waiting',
+  requireRole('VENDOR'),
   asyncHandler(async (req, res) => {
     const own = await ownVendorId(req);
-    const invoice = await prisma.dfInvoice.findFirst({
-      where: { id: String(req.params.id), ...(own ? { vendorId: own } : {}) },
-      select: { id: true, number: true },
+    const challans = (await prisma.dfChallan.findMany({
+      where: { vendorId: own!, invoiceId: null, AND: [isChallan, { OR: [{ sealStoredName: { not: null } }, { signatureStoredName: { not: null } }] }] },
+      orderBy: [{ challanDate: 'asc' }, { seq: 'asc' }],
+      include: {
+        vendor: { select: { gstPercent: true, name: true, warehouseName: true, gstin: true, address: true } },
+        lines: { orderBy: { masterSku: 'asc' } },
+        manifestLines: { select: { id: true, orderId: true, sku: true, asin: true, qty: true, trackingId: true, verifiedQty: true, invoicedQty: true, verifyRemark: true, invoiceId: true, rate: true }, orderBy: { orderId: 'asc' } },
+      },
+    })).filter((challan) => {
+      if (challan.model === 'SELF_SHIPPED' && challan.manifestLines.length) {
+        return challanReadyToInvoice(challan.manifestLines);
+      }
+      return !challan.uploadedInvoiceStoredName;
     });
-    if (!invoice) throw notFound('Invoice not found');
-    const stored = await invoicePdf(invoice.id);
-    await sendPdf(res, stored, `DF-Invoice-${invoice.number}.pdf`);
+    const skus = [...new Set(challans.flatMap((challan) => challan.lines.map((line) => line.masterSku)))];
+    const products = skus.length
+      ? await prisma.product.findMany({ where: { sku: { in: skus } }, select: { sku: true, name: true, asin: true } })
+      : [];
+    const bySku = new Map(products.map((product) => [product.sku, product]));
+    res.json({
+      gstPercent: gstOf(challans[0]?.vendor.gstPercent),
+      challans: challans.map((challan) => {
+        const gstPercent = gstOf(challan.vendor.gstPercent);
+        const verifiedLines = challan.model === 'SELF_SHIPPED' && challan.manifestLines.length
+          ? [...challan.manifestLines.reduce((groups, line) => {
+              const qty = invoiceableQty(line);
+              if (qty < 1 || line.rate === null) return groups;
+              const current = groups.get(line.sku);
+              if (current) {
+                current.qty += qty;
+                current.amount = round2(current.amount + qty * Number(line.rate));
+              } else {
+                groups.set(line.sku, {
+                  id: line.id,
+                  sku: line.sku,
+                  asin: line.asin,
+                  name: bySku.get(line.sku)?.name ?? null,
+                  qty,
+                  sentQty: line.qty,
+                  receivedQty: null,
+                  rate: Number(line.rate),
+                  amount: round2(qty * Number(line.rate)),
+                });
+              }
+              return groups;
+            }, new Map<string, { id: string; sku: string; asin: string | null; name: string | null; qty: number; sentQty: number; receivedQty: null; rate: number; amount: number }>()).values()]
+          : null;
+        const lines = verifiedLines ?? challan.lines.map((line) => {
+          const billed = billable(line);
+          const product = bySku.get(line.masterSku);
+          return {
+            id: line.id,
+            sku: line.masterSku,
+            asin: line.asin || product?.asin || null,
+            name: product?.name ?? null,
+            qty: billed.qty,
+            sentQty: line.qty,
+            receivedQty: line.receivedQty,
+            rate: Number(line.rate),
+            amount: billed.amount,
+          };
+        }).filter((line) => line.qty > 0);
+        const taxable = round2(lines.reduce((sum, line) => sum + line.amount, 0));
+        const gst = round2((taxable * gstPercent) / 100);
+        return {
+          id: challan.id,
+          number: challan.number,
+          challanDate: dateOnly(challan.challanDate),
+          model: challan.model,
+          brand: challan.brand,
+          vendor: {
+            name: vendorName(challan.vendor),
+            gstin: challan.vendor.gstin,
+            address: challan.vendor.address,
+          },
+          gstPercent,
+          taxable,
+          gst,
+          units: lines.reduce((sum, line) => sum + line.qty, 0),
+          total: round2(taxable + gst),
+          lines,
+          orders: challan.manifestLines.map((line) => ({
+            orderId: line.orderId,
+            sku: line.sku,
+            asin: line.asin,
+            qty: line.qty,
+            trackingId: line.trackingId,
+            verifiedQty: line.verifiedQty,
+            invoiceableQty: invoiceableQty(line),
+            verifyRemark: line.verifyRemark,
+            invoiceId: line.invoiceId,
+          })),
+        };
+      }),
+    });
   }),
 );
 
@@ -523,7 +485,6 @@ const returnSchema = z.object({
   orderId: z.string().trim().max(80).optional(),
   masterSku: z.string().trim().min(1),
   qty: z.number().int().positive(),
-  condition: z.enum(['USABLE', 'DAMAGED']),
   note: z.string().trim().max(300).optional(),
 });
 
@@ -532,7 +493,8 @@ dfRouter.get(
   asyncHandler(async (req, res) => {
     const own = await ownVendorId(req);
     const returns = await prisma.dfReturn.findMany({
-      where: vendorFilter(own, req.query.vendorId),
+      // Only damaged returns are tracked.
+      where: { ...vendorFilter(own, req.query.vendorId), condition: 'DAMAGED' },
       orderBy: [{ returnDate: 'desc' }, { seq: 'desc' }],
       include: { vendor: { select: { id: true, name: true, warehouseName: true, gstPercent: true } } },
     });
@@ -550,12 +512,10 @@ dfRouter.get(
           qty: row.qty,
           rate: Number(row.rate),
           amount,
-          condition: row.condition,
           status: row.status,
           note: row.note,
           settledAt: row.settledAt,
-          vendorPaid: row.condition === 'USABLE',
-          deduction: row.condition === 'DAMAGED' ? amount : 0,
+          deduction: amount,
           vendor: { id: row.vendor.id, name: vendorName(row.vendor) },
         };
       }),
@@ -588,8 +548,8 @@ dfRouter.post(
         asin: match.product.asin,
         qty: body.qty,
         rate: match.whRate,
-        condition: body.condition,
-        status: body.condition === 'USABLE' ? 'HELD_AT_COCOBLUE' : 'AT_AFK_WAREHOUSE',
+        condition: 'DAMAGED',
+        status: 'AT_AFK_WAREHOUSE',
         note: body.note || null,
         createdById: req.user!.id,
       },
@@ -605,52 +565,95 @@ dfRouter.post(
   asyncHandler(async (req, res) => {
     const row = await prisma.dfReturn.findUnique({ where: { id: String(req.params.id) } });
     if (!row) throw notFound('Return not found');
-    if (row.condition !== 'DAMAGED') throw badRequest('A usable return stays at the Cocoblue warehouse');
+    if (row.condition !== 'DAMAGED') throw notFound('Return not found');
     if (row.status === 'RETURNED_TO_VENDOR') throw badRequest('This return has already gone to the vendor');
     await prisma.dfReturn.update({ where: { id: row.id }, data: { status: 'RETURNED_TO_VENDOR' } });
     res.json({ ok: true });
   }),
 );
 
-async function paymentSummary(vendorId?: string) {
-  await generateDueDfInvoices(vendorId);
+const sum = <T>(rows: T[], value: (row: T) => number) => round2(rows.reduce((total, row) => total + value(row), 0));
+
+/**
+ * Payments are tracked invoice by invoice. A damaged return is a credit for AFK:
+ * it is adjusted against the next invoice paid, and what does not fit waits for the one after.
+ */
+async function paymentSummary(vendorId?: string, db: Prisma.TransactionClient = prisma) {
   const where = vendorId ? { vendorId } : {};
-  const [vendors, invoices, returns, payments] = await Promise.all([
-    prisma.vendor.findMany({
-      where: vendorId ? { id: vendorId } : { OR: [{ dfInvoices: { some: {} } }, { dfChallans: { some: {} } }, { dfReturns: { some: {} } }, { dfPayments: { some: {} } }] },
-      select: { id: true, name: true, warehouseName: true, gstPercent: true },
+  const person = { select: { id: true, name: true, warehouseName: true, gstPercent: true } };
+  const [challans, returns, payments, uploadedInvoices] = await Promise.all([
+    db.dfChallan.findMany({
+      where: { ...where, ...isChallan },
+      orderBy: [{ uploadedInvoiceAt: 'asc' }, { seq: 'asc' }],
+      include: { lines: true, manifestLines: { select: { qty: true, verifiedQty: true, invoicedQty: true, rate: true } }, vendor: person },
     }),
-    prisma.dfInvoice.findMany({ where, include: { challans: { include: { lines: true } }, vendor: { select: { gstPercent: true } } } }),
-    prisma.dfReturn.findMany({ where, include: { vendor: { select: { gstPercent: true } } } }),
-    prisma.dfPayment.findMany({ where, orderBy: { paidAt: 'desc' }, include: { vendor: { select: { id: true, name: true, warehouseName: true } } } }),
+    db.dfReturn.findMany({ where: { ...where, condition: 'DAMAGED' }, include: { vendor: person } }),
+    db.dfPayment.findMany({ where, orderBy: { paidAt: 'desc' }, include: { vendor: person } }),
+    db.dfUploadedInvoice.findMany({
+      where,
+      orderBy: { uploadedAt: 'asc' },
+      include: { vendor: person, challans: { include: { challan: { select: { id: true, number: true, model: true } } } } },
+    }),
   ]);
 
-  const rows = vendors.map((vendor) => {
-    const invoiced = round2(invoices.filter((invoice) => invoice.vendorId === vendor.id).reduce((sum, invoice) => {
-      const taxable = invoice.challans.reduce((n, challan) => n + challan.lines.reduce((m, line) => m + Number(line.amount), 0), 0);
-      return sum + Math.round(taxable + (taxable * gstOf(invoice.vendor.gstPercent)) / 100);
-    }, 0));
-    const vendorReturns = returns.filter((row) => row.vendorId === vendor.id);
-    const damaged = round2(vendorReturns.filter((row) => row.condition === 'DAMAGED').reduce((sum, row) => {
-      const taxable = row.qty * Number(row.rate);
-      return sum + taxable * (1 + gstOf(row.vendor.gstPercent) / 100);
-    }, 0));
-    const usable = vendorReturns.filter((row) => row.condition === 'USABLE').reduce((sum, row) => sum + row.qty, 0);
-    const paid = round2(payments.filter((payment) => payment.vendorId === vendor.id).reduce((sum, payment) => sum + Number(payment.amount), 0));
+  const today = Date.parse(todayIst());
+  const invoices = uploadedInvoices.map((invoice) => {
+    const total = Number(invoice.total);
+    const own = payments.filter((payment) => payment.invoiceTraceNumber === invoice.traceNumber);
+    const paid = sum(own, (payment) => Number(payment.amount));
+    const deducted = sum(own, (payment) => Number(payment.deduction));
+    const balance = Math.max(0, round2(total - paid - deducted));
+    const uploaded = invoice.uploadedAt.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
     return {
-      vendor: { id: vendor.id, name: vendorName(vendor) },
-      invoiced,
-      damagedDeduction: damaged,
-      usableReturnUnits: usable,
+      traceNumber: invoice.traceNumber,
+      vendor: { id: invoice.vendor.id, name: vendorName(invoice.vendor) },
+      challanId: invoice.challans[0]?.challan.id ?? invoice.id,
+      fileName: invoice.fileName,
+      challanNumbers: invoice.challans.map((row) => row.challan.number),
+      models: [...new Set(invoice.challans.map((row) => row.challan.model))],
+      uploadedAt: invoice.uploadedAt,
+      ageDays: Math.max(0, Math.round((today - Date.parse(uploaded)) / 86_400_000)),
+      total,
       paid,
-      pending: round2(invoiced - damaged - paid),
+      deducted,
+      balance,
+      status: balance === 0 ? 'PAID' : paid + deducted > 0 ? 'PARTLY_PAID' : 'UNPAID',
     };
   });
+
+  const vendors = new Map([...challans, ...returns, ...payments].map((row) => [row.vendorId, row.vendor]));
+  const rows = [...vendors].map(([id, vendor]) => {
+    const own = invoices.filter((invoice) => invoice.vendor.id === id);
+    const damaged = sum(returns.filter((row) => row.vendorId === id), (row) =>
+      round2(row.qty * Number(row.rate) * (1 + gstOf(row.vendor.gstPercent) / 100)));
+    const vendorPayments = payments.filter((payment) => payment.vendorId === id);
+    return {
+      vendor: { id, name: vendorName(vendor) },
+      invoiced: sum(own, (invoice) => invoice.total),
+      paid: sum(vendorPayments, (payment) => Number(payment.amount)),
+      deducted: sum(vendorPayments, (payment) => Number(payment.deduction)),
+      outstanding: sum(own, (invoice) => invoice.balance),
+      toDeduct: Math.max(0, round2(damaged - sum(vendorPayments, (payment) => Number(payment.deduction)))),
+      notInvoiced: sum(challans.filter((challan) => challan.vendorId === id && !challan.invoiceId
+        && (challan.sealStoredName || challan.signatureStoredName)), (challan) => {
+        if (challan.model === 'SELF_SHIPPED' && challan.manifestLines.length) {
+          if (!challanReadyToInvoice(challan.manifestLines)) return 0;
+          const taxable = round2(challan.manifestLines.reduce((total, line) => total + invoiceableQty(line) * Number(line.rate ?? 0), 0));
+          return round2(taxable + (taxable * gstOf(vendor.gstPercent)) / 100);
+        }
+        return challan.uploadedInvoiceStoredName ? 0 : totalsOf([challan], vendor.gstPercent).total;
+      }),
+    };
+  });
+
   return {
     rows,
+    // Oldest first, so the invoice waiting longest is at the top.
+    invoices,
     payments: payments.map((payment) => ({
       id: payment.id,
       vendor: { id: payment.vendor.id, name: vendorName(payment.vendor) },
+      invoiceTraceNumber: payment.invoiceTraceNumber,
       amount: Number(payment.amount),
       deduction: Number(payment.deduction),
       utr: payment.utr,
@@ -670,69 +673,88 @@ dfRouter.get(
 );
 
 const paymentSchema = z.object({
-  vendorId: z.string().uuid(),
-  amount: z.number().positive(),
-  utr: z.string().trim().min(1).max(80),
+  invoiceTraceNumber: z.string().trim().min(1),
+  amount: z.number().min(0),
+  utr: z.string().trim().max(80).optional(),
   note: z.string().trim().max(300).optional(),
 });
 
 dfRouter.post(
   '/payments',
-  requireRole('ADMIN', 'ACCOUNTS'),
+  requireRole('ACCOUNTS'),
   validate(paymentSchema),
   asyncHandler(async (req, res) => {
     const body = req.body as z.infer<typeof paymentSchema>;
-    const summary = await paymentSummary(body.vendorId);
-    const unsettled = await prisma.dfReturn.findMany({
-      where: { vendorId: body.vendorId, condition: 'DAMAGED', settledAt: null },
-      include: { vendor: { select: { gstPercent: true } } },
-    });
-    const deduction = round2(unsettled.reduce((sum, row) => {
-      const taxable = row.qty * Number(row.rate);
-      return sum + taxable * (1 + gstOf(row.vendor.gstPercent) / 100);
-    }, 0));
-    const payment = await prisma.$transaction(async (tx) => {
-      const created = await tx.dfPayment.create({
+    const amount = round2(body.amount);
+    // Serializable, so two people cannot pay the same balance at once.
+    const result = await prisma.$transaction(async (tx) => {
+      const uploaded = await tx.dfUploadedInvoice.findFirst({ where: { traceNumber: body.invoiceTraceNumber }, select: { vendorId: true } });
+      if (!uploaded) throw notFound('Invoice not found');
+      const summary = await paymentSummary(uploaded.vendorId, tx);
+      const invoice = summary.invoices.find((row) => row.traceNumber === body.invoiceTraceNumber);
+      if (!invoice) throw notFound('Invoice not found');
+      if (invoice.balance === 0) throw badRequest('This invoice is already fully paid.');
+      const deduction = Math.min(summary.rows[0]!.toDeduct, invoice.balance);
+      const payable = round2(invoice.balance - deduction);
+      if (amount > payable) throw badRequest(`The most that can be paid on this invoice is ${payable.toFixed(2)}.`);
+      if (amount === 0 && payable > 0) throw badRequest('Enter the amount paid.');
+      if (amount > 0 && !body.utr) throw badRequest('Enter the UTR.');
+      await tx.dfPayment.create({
         data: {
-          vendorId: body.vendorId,
-          amount: body.amount,
+          vendorId: uploaded.vendorId,
+          invoiceTraceNumber: invoice.traceNumber,
+          amount,
           deduction,
-          utr: body.utr,
+          utr: body.utr || 'Adjusted',
           note: body.note || null,
           createdById: req.user!.id,
         },
       });
-      if (unsettled.length) {
-        await tx.dfReturn.updateMany({ where: { id: { in: unsettled.map((row) => row.id) } }, data: { settledAt: new Date() } });
-      }
-      return created;
-    });
-    res.status(201).json({ id: payment.id, pendingBefore: summary.rows[0]?.pending ?? null });
+      await settleReturns(uploaded.vendorId, tx);
+      return { balance: round2(payable - amount) };
+    }, { isolationLevel: 'Serializable' });
+    res.status(201).json(result);
   }),
 );
+
+/** Marks damaged returns, oldest first, as settled once the deductions cover them. */
+async function settleReturns(vendorId: string, db: Prisma.TransactionClient) {
+  const [returns, deducted] = await Promise.all([
+    db.dfReturn.findMany({
+      where: { vendorId, condition: 'DAMAGED' },
+      orderBy: [{ returnDate: 'asc' }, { seq: 'asc' }],
+      include: { vendor: { select: { gstPercent: true } } },
+    }),
+    db.dfPayment.aggregate({ where: { vendorId }, _sum: { deduction: true } }),
+  ]);
+  let left = Number(deducted._sum.deduction ?? 0);
+  const covered: string[] = [];
+  for (const row of returns) {
+    left = round2(left - round2(row.qty * Number(row.rate) * (1 + gstOf(row.vendor.gstPercent) / 100)));
+    if (left < 0) break;
+    if (!row.settledAt) covered.push(row.id);
+  }
+  if (covered.length) await db.dfReturn.updateMany({ where: { id: { in: covered } }, data: { settledAt: new Date() } });
+}
 
 dfRouter.get(
   '/overview',
   asyncHandler(async (req, res) => {
     const own = await ownVendorId(req);
-    await generateDueDfInvoices(own ?? undefined);
     const where = own ? { vendorId: own } : {};
-    const [challans, invoices, returns, summary, uninvoiced] = await Promise.all([
-      prisma.dfChallan.count({ where }),
-      prisma.dfInvoice.count({ where }),
-      prisma.dfReturn.count({ where }),
+    const [challans, invoices, returns, summary] = await Promise.all([
+      prisma.dfChallan.count({ where: { ...where, ...isChallan } }),
+      prisma.dfUploadedInvoice.count({ where }),
+      prisma.dfReturn.count({ where: { ...where, condition: 'DAMAGED' } }),
       paymentSummary(own ?? undefined),
-      prisma.dfChallan.count({ where: { ...where, invoiceId: null } }),
     ]);
     res.json({
       challans,
       invoices,
       returns,
-      uninvoiced,
-      invoiced: round2(summary.rows.reduce((sum, row) => sum + row.invoiced, 0)),
-      paid: round2(summary.rows.reduce((sum, row) => sum + row.paid, 0)),
-      damagedDeduction: round2(summary.rows.reduce((sum, row) => sum + row.damagedDeduction, 0)),
-      pending: round2(summary.rows.reduce((sum, row) => sum + row.pending, 0)),
+      invoiced: sum(summary.rows, (row) => row.invoiced),
+      paid: sum(summary.rows, (row) => row.paid),
+      outstanding: sum(summary.rows, (row) => row.outstanding),
     });
   }),
 );

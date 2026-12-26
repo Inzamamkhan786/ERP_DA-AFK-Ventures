@@ -4,7 +4,7 @@ import type { LookupItem, Vendor } from '../lib/types';
 import { Modal } from './Modal';
 import { PasswordInput } from './PasswordInput';
 
-const EMPTY = { name: '', warehouseName: '', phone: '', password: '', gstin: '', gstPercent: '', tatDays: '', categoryId: '', marketplaceId: '', poChannelId: '' };
+const EMPTY = { name: '', warehouseName: '', address: '', phone: '', password: '', gstin: '', gstPercent: '', tatDays: '', categoryId: '', marketplaceId: '', poChannelId: '' };
 
 interface Props {
   /** Vendor being edited; omit to add a new one. */
@@ -26,6 +26,7 @@ export function VendorModal({ vendor, onSaved, onClose }: Props) {
       ? {
           name: vendor.name,
           warehouseName: vendor.warehouseName ?? '',
+          address: vendor.address ?? '',
           phone: vendor.phone ?? '',
           password: '',
           gstin: vendor.gstin ?? '',
@@ -143,6 +144,10 @@ export function VendorModal({ vendor, onSaved, onClose }: Props) {
           {pick('vc', 'Category', 'categoryId', categories)}
           {pick('vm', 'Marketplace', 'marketplaceId', marketplaces)}
           {pick('vpc', 'PO channel', 'poChannelId', poChannels)}
+        </div>
+        <div className="field">
+          <label htmlFor="vad">Address (printed on challans)</label>
+          <textarea id="vad" className="input" rows={2} maxLength={300} value={form.address} onChange={set('address')} />
         </div>
         <a href="/master-data" target="_blank" rel="noreferrer">Manage categories, marketplaces and PO channels ↗</a>
         <div style={{ display: 'flex', justifyContent: 'center', gap: 8 }}>

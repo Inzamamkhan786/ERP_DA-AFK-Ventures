@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../lib/api';
 import { useAuth } from '../auth/AuthContext';
 import { PasswordInput } from '../components/PasswordInput';
+import { Modal } from '../components/Modal';
 import { UsersPanel } from '../components/UsersPanel';
 import { STAFF_NAV, type NavKey } from '../lib/nav';
 import type { User } from '../lib/types';
@@ -65,9 +66,13 @@ export function Settings() {
 /** Company switch for Pre Purchase Orders. Off hides the PPO step for everyone. */
 function PpoPanel() {
   const [ppoEnabled, setPpoEnabled] = useState<boolean | null>(null);
+  const [pending, setPending] = useState<boolean | null>(null);
+  const [confirmText, setConfirmText] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
+  const word = pending ? 'ON' : 'OFF';
+  const confirmed = confirmText.trim().toUpperCase() === word;
 
   useEffect(() => {
     api<{ ppoEnabled: boolean }>('/settings')
@@ -75,13 +80,29 @@ function PpoPanel() {
       .catch((err) => setError(err instanceof Error ? err.message : 'Could not load this setting'));
   }, []);
 
-  async function save(next: boolean) {
+  function ask(next: boolean) {
+    setPending(next);
+    setConfirmText('');
+    setSaved(false);
+    setError('');
+  }
+
+  function closeConfirm() {
+    if (saving) return;
+    setPending(null);
+    setConfirmText('');
+  }
+
+  async function save() {
+    if (pending === null || !confirmed) return;
     setSaving(true);
     setSaved(false);
     setError('');
     try {
-      const r = await api<{ ppoEnabled: boolean }>('/settings', { method: 'PUT', body: { ppoEnabled: next } });
+      const r = await api<{ ppoEnabled: boolean }>('/settings', { method: 'PUT', body: { ppoEnabled: pending } });
       setPpoEnabled(r.ppoEnabled);
+      setPending(null);
+      setConfirmText('');
       setSaved(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save');
@@ -104,12 +125,42 @@ function PpoPanel() {
           type="checkbox"
           checked={ppoEnabled === true}
           disabled={ppoEnabled === null || saving}
-          onChange={(e) => save(e.target.checked)}
+          onChange={(e) => ask(e.target.checked)}
         />
         <span>Use Pre Purchase Orders</span>
       </label>
-      {error && <div className="alert">{error}</div>}
+      <p className="muted" style={{ margin: 0 }}>Changing this asks you to type ON or OFF.</p>
+      {error && pending === null && <div className="alert">{error}</div>}
       {saved && !error && <div className="alert alert-ok">{ppoEnabled ? 'Pre Purchase Orders are on.' : 'Pre Purchase Orders are off. Purchase orders are created after segregation.'}</div>}
+      {pending !== null && (
+        <Modal title={pending ? 'Turn Pre Purchase Orders on' : 'Turn Pre Purchase Orders off'} onClose={closeConfirm}>
+          <div className="stack">
+            <p style={{ margin: 0 }}>
+              {pending
+                ? 'Vendors will confirm quantities on a Pre Purchase Order before purchase orders are created.'
+                : 'After segregation, draft purchase orders will be created automatically. Open purchase orders that are still waiting will be settled on this flow.'}
+            </p>
+            <div className="field">
+              <label htmlFor="ppo-confirm">Type {word} to confirm</label>
+              <input
+                id="ppo-confirm"
+                className="input"
+                autoComplete="off"
+                autoFocus
+                value={confirmText}
+                onChange={(event) => setConfirmText(event.target.value)}
+              />
+            </div>
+            {error && <div className="alert">{error}</div>}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" className="btn btn-quiet" disabled={saving} onClick={closeConfirm}>Cancel</button>
+              <button type="button" className="btn" disabled={saving || !confirmed} onClick={() => void save()}>
+                {saving ? 'Saving…' : pending ? 'Turn on' : 'Turn off'}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </section>
   );
 }

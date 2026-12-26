@@ -36,7 +36,7 @@ In Direct Fulfilment, the vendor sends the customer's order directly to the cust
 - A usable return stays at Cocoblue for the next order, and the vendor is still paid for it.
 - A damaged return goes from Cocoblue to the AFK warehouse and then to the vendor. Its amount is deducted from the next payment.
 
-Vendors can switch between the **PO** and **DF** views with the switch at the top of the page, next to the theme control. The sidebar and pages change with the selected view, and a loading screen appears while the view changes. Staff other than warehouse users have Direct Fulfilment pages in the sidebar.
+Vendors, Accounts users, and other staff can switch between the **PO** and **DF** views with the switch at the top of the page, next to the theme control. The sidebar and pages change with the selected view, and a loading screen appears while the view changes. Staff other than warehouse and Accounts users have Direct Fulfilment pages in the sidebar.
 
 Generated dispatch invoices are stored in `Dispatch_Invoice`. DF challans and weekly invoices are stored in `Dispatch_Invoice/DF`.
 
@@ -44,11 +44,11 @@ Generated dispatch invoices are stored in `Dispatch_Invoice`. DF challans and we
 
 | Role | Access |
 |---|---|
-| Admin | Full access, including settings and user management |
+| Admin | Full access, including settings and user management. Finance is view-only: outstanding amounts and recorded payments. |
 | Sales | Sales orders and related operations |
 | Purchase | Purchasing, vendor orders, and DF returns |
 | Warehouse | Inward GRN, GRN shortages, outward GRN, and warehouse stock. The warehouse user creates outward GRNs. An admin can view outward records. |
-| Accounts | Finance, DF returns, and DF payments |
+| Accounts | A dedicated Accounts view, and the only role that can record vendor payments. PO: Finance and purchase orders, with payment after GRN. DF: invoices, damaged returns, and DF payments. The PO / DF switch changes that view. |
 | Vendor | Its own purchase orders, dispatches, payments, stock, and Direct Fulfilment records |
 
 When the database has no users, the login page lets you create the first admin account. After that, only an admin can add users.

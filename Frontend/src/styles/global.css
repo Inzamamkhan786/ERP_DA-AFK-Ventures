@@ -384,6 +384,38 @@ table.dense td:last-child {
   padding-right: 20px;
 }
 
+table.shortage-table,
+table.shortage-details {
+  width: 100%;
+}
+
+table.shortage-table.dense th,
+table.shortage-table.dense td,
+table.shortage-details.dense th,
+table.shortage-details.dense td {
+  white-space: normal;
+}
+
+table.shortage-table td:last-child,
+table.shortage-details td:last-child {
+  min-width: 220px;
+}
+
+table.shortage-table .table-action,
+table.shortage-table td:first-child .record-link,
+table.shortage-details td:nth-child(2) .record-link {
+  white-space: nowrap;
+}
+
+table.shortage-details .cell-subtext {
+  max-width: 360px;
+  white-space: normal;
+}
+
+table.shortage-table > tbody > tr > td.shortage-detail-cell::before {
+  display: none;
+}
+
 /* a whole table row that opens something when clicked */
 tr.row-link {
   cursor: pointer;
@@ -1347,6 +1379,32 @@ table.sticky-cols thead th.stick-b {
 .pay-partial .purchase-group-head { background: transparent; }
 .pay-board .purchase-group,
 .pay-board .pay-nested .purchase-group { overflow: visible; }
+.pay-table th.pay-num,
+.pay-table td.pay-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pay-id { display: inline-flex; align-items: center; gap: 10px; }
+.pay-toggle.group-toggle { display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text-secondary); }
+.pay-row { cursor: pointer; }
+.pay-row:hover { background: var(--accent-soft); }
+.pay-row.open { background: var(--bg-hover); }
+.pay-need-row { box-shadow: inset 3px 0 0 #d97706; }
+.pay-partial-row { box-shadow: inset 3px 0 0 #ea580c; }
+.pay-pills { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pay-expand > td { padding: 0 12px 12px !important; background: var(--bg-hover); }
+.pay-board.table-wrap { overflow-x: auto; overflow-y: visible; }
+.pay-nested-table { border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; background: var(--surface); }
+.pay-vendor-detail { display: flex; flex-direction: column; gap: 12px; }
+.pay-vendor-pick { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.pay-vendor-pick label { color: var(--text-secondary); font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.pay-vendor-pick select { min-width: 260px; max-width: 360px; }
+.pay-metric-static { cursor: default; }
+.pay-metric-static:hover { background: var(--bg-card); }
+.pay-table tfoot td { font-weight: 700; background: var(--bg-hover); border-bottom: 0; }
+.pay-table-nested th,
+.pay-table-nested td { padding-left: 12px; padding-right: 12px; }
+.pay-table-nested tfoot td { font-weight: 700; background: var(--bg-hover); border-bottom: 0; }
+.pay-shipments { margin-top: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.pay-shipments table th:first-child,
+.pay-shipments table td:first-child { padding-left: 14px; }
 .po-metric { position: relative; overflow: visible; }
 .hover-tip { position: relative; display: inline-flex; align-items: center; cursor: help; }
 .hover-tip-text {
@@ -2027,6 +2085,16 @@ table.nowrap td:last-child {
     font-size: inherit;
     font-weight: 400;
     text-align: left !important;
+  }
+  table.cards tbody td:first-child .pay-id {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  table.cards tfoot,
+  table.cards tfoot tr,
+  table.cards tfoot td {
+    display: block;
   }
 
   /* the pinned columns only make sense in the wide table: in cards they behave like any other value */

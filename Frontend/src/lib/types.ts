@@ -26,6 +26,7 @@ export interface Vendor {
   id: string;
   name: string;
   warehouseName: string | null;
+  address: string | null;
   phone: string | null;
   gstin: string | null;
   gstPercent: string | null;

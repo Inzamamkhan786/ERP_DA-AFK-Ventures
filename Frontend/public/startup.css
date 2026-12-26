@@ -39,6 +39,11 @@
   object-fit: contain;
 }
 
+.startup-mark-dark { display: none; }
+
+:root[data-theme='dark'] .startup-mark-light { display: none; }
+:root[data-theme='dark'] .startup-mark-dark { display: block; }
+
 .startup-track {
   width: 144px;
   height: 4px;

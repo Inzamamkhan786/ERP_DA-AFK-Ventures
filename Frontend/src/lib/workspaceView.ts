@@ -26,7 +26,7 @@ export function isDfPath(pathname: string) {
   return pathname === '/df' || pathname.startsWith('/df/');
 }
 
-/** The PO or DF view chosen by the vendor, kept across reloads. */
+/** The PO or DF view chosen in this browser, kept across reloads. */
 export function useWorkspaceView() {
   const [view, setView] = useState<WorkspaceView>(readWorkspaceView);
   useEffect(() => {
