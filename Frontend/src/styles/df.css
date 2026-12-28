@@ -68,6 +68,7 @@
 }
 
 .df-page-tabs button {
+  position: relative;
   margin: 0;
   padding: 10px 16px;
   border: 0;
@@ -81,8 +82,17 @@
 }
 
 .df-page-tabs button[aria-selected='true'] {
-  border-bottom-color: var(--accent);
   color: var(--accent-text);
+}
+
+.df-page-tabs button[aria-selected='true']::before {
+  content: '';
+  position: absolute;
+  bottom: -2px;
+  left: 0;
+  width: 100%;
+  height: 2px;
+  background: var(--accent);
 }
 
 .df-page-tabs button:focus-visible {

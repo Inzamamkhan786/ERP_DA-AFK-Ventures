@@ -38,6 +38,7 @@
 
 .vendor-dashboard-period {
   display: flex;
+  isolation: isolate;
   gap: 4px;
   padding: 4px;
   border: 1px solid var(--border-default);
@@ -59,6 +60,8 @@
 }
 
 .vendor-dashboard-period button {
+  position: relative;
+  background: transparent;
   min-width: 40px;
   min-height: 28px;
 }
@@ -70,8 +73,21 @@
 }
 
 .vendor-dashboard-period button[aria-pressed='true'] {
-  background: var(--accent-soft);
+  background: transparent;
   color: var(--accent-text);
+}
+
+.vendor-dashboard-period button[aria-pressed='true']::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: -1px;
+  bottom: -1px;
+  left: -1px;
+  box-sizing: border-box;
+  width: calc(100% + 2px);
+  border-radius: 4px;
+  background: var(--accent-soft);
 }
 
 .vendor-dashboard :is(button, a, summary):focus-visible {

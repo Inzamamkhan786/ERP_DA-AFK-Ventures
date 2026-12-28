@@ -129,24 +129,6 @@
   .theme-toggle svg { transition: transform 200ms ease-out; }
   .theme-toggle:active svg { transform: scale(.8) rotate(-22deg); }
 
-  :is(.nav a, .tab, .subtab, .po-metric) {
-    position: relative;
-  }
-
-  :is(.nav a.active, .tab.active, .subtab.active, .po-metric.active)::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    background: currentColor;
-    pointer-events: none;
-    animation: tab-bubble 300ms ease-out both;
-  }
-
-  @keyframes tab-bubble {
-    from { clip-path: circle(0% at center); opacity: .22; }
-    to { clip-path: circle(75% at center); opacity: 0; }
-  }
 }
 
 /* Keep printed PO documents readable regardless of the browser theme. */

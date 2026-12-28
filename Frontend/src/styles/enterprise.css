@@ -69,6 +69,7 @@ h1, h2, h3 { letter-spacing: -.025em; }
 .nav-settings:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .sidebar .nav a {
   position: relative;
+  z-index: 1;
   min-height: 40px;
   padding: 8px 12px;
   gap: 12px;
@@ -79,10 +80,20 @@ h1, h2, h3 { letter-spacing: -.025em; }
 }
 .nav .nav-icon { width: 18px; height: 18px; opacity: 1; }
 .sidebar .nav a:hover { color: var(--on-solid); background: var(--sidebar-hover); }
-.sidebar .nav a.active {
+/* the highlight is its own layer, under every link's text, so Layout can slide it from the last page's link */
+.sidebar .nav a.active, .sidebar .nav a.active:hover {
+  z-index: 0;
   color: var(--on-solid);
-  background: var(--sidebar-active);
+  background: none;
   font-weight: 600;
+}
+.sidebar .nav a.active::after {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--sidebar-active);
+  content: '';
 }
 .sidebar .nav a.active::before {
   position: absolute;
@@ -113,6 +124,8 @@ h1, h2, h3 { letter-spacing: -.025em; }
 .sidebar .link-btn { display: grid; place-items: center; align-self: center; flex: none; width: 36px; height: 36px; border-radius: 8px; color: var(--sidebar-text); }
 .sidebar .link-btn:hover { color: var(--on-solid); background: var(--sidebar-hover); }
 
+/* room for the scrollbar is always kept, so a long list does not push the page sideways when a tab is switched */
+html:has(.shell) { scrollbar-gutter: stable; }
 .main { max-width: 1600px; padding: 34px 36px 64px; }
 .page-head.page-head, .hero.hero {
   margin: 0 0 24px;
@@ -272,6 +285,9 @@ table.grouped thead th.vcol { background: var(--table-head-bg); }
 .tabs { gap: 18px; border-color: var(--border); }
 .tab { padding: 12px 3px; font-size: 15px; }
 .tab.active { color: var(--accent-text); }
+/* the mark on the selected tab or card is its own layer (::before), so TabMotion can slide it over from the last one */
+.tab.active::before { content: ''; position: absolute; bottom: -3px; left: 0; width: 100%; height: 3px; background: var(--accent); }
+:is(.subtab, .po-metric).active::before { content: ''; position: absolute; z-index: 1; top: -1px; left: -1px; box-sizing: border-box; width: calc(100% + 2px); height: calc(100% + 2px); border: 2px solid var(--accent-text); border-radius: inherit; pointer-events: none; }
 .badge { border-radius: 5px; background: var(--hover); color: var(--text-secondary); font-size: 13px; font-weight: 650; }
 .badge-accent { background: var(--success-soft); color: var(--success-text); }
 .status { font-size: 14px; }
@@ -282,7 +298,7 @@ table.grouped thead th.vcol { background: var(--table-head-bg); }
 .modal-heading .modal-title { margin: 0; }
 .modal-close { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); font-size: 25px; line-height: 1; cursor: pointer; }
 .modal-close:hover { color: var(--text); background: var(--hover); }
-.subtab { padding: 8px 14px; border-radius: 6px; background: var(--bg-card); font-size: 14px; }
+.subtab { position: relative; padding: 8px 14px; border-radius: 6px; background: var(--bg-card); font-size: 14px; }
 .subtab.active { background: var(--accent-soft); border-color: var(--border-strong); }
 .group-head { border-radius: 8px; }
 
@@ -540,10 +556,6 @@ tbody.line-shortfall tr > td.stick-b { background: var(--warning-soft); }
 .po-progress-label { color: var(--text-secondary); font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .po-progress-value { color: var(--text); font-size: 22px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .po-progress-note { color: var(--text-tertiary); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* the card is not clipped (the info notes must show past its edge), so the bar takes the card's bottom corners itself */
-.po-progress-bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; height: 5px; overflow: hidden; background: var(--accent-soft); border-bottom-left-radius: inherit; border-bottom-right-radius: inherit; }
-.po-progress-bar .received { background: var(--success); }
-.po-progress-bar .transit { background: var(--accent); }
 
 .vendor-delivery { padding: 16px 18px; margin-bottom: 20px; }
 .vendor-delivery h2 { margin: 0 0 12px; font-size: 22px; font-variant-numeric: tabular-nums; }

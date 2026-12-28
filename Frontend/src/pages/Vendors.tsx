@@ -5,6 +5,7 @@ import { useLive } from '../lib/live';
 import { useAuth } from '../auth/AuthContext';
 import { VendorBulkUpload } from '../components/VendorBulkUpload';
 import { VendorModal } from '../components/VendorModal';
+import { DisableVendorModal } from '../components/DisableVendorModal';
 import type { Vendor } from '../lib/types';
 import { SortBar, SortTh, useSort } from '../components/sorting';
 
@@ -18,6 +19,7 @@ export function Vendors() {
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Vendor | null>(null);
+  const [disabling, setDisabling] = useState<Vendor | null>(null);
   const [tab, setTab] = useState<Tab>('list');
   const load = () =>
     api<{ vendors: Vendor[] }>('/vendors')
@@ -35,9 +37,9 @@ export function Vendors() {
     setEditing(null);
   }
 
-  async function toggle(v: Vendor) {
+  async function enable(v: Vendor) {
     try {
-      await api(`/vendors/${v.id}`, { method: 'PATCH', body: { isActive: !v.isActive } });
+      await api(`/vendors/${v.id}`, { method: 'PATCH', body: { isActive: true } });
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong');
@@ -97,6 +99,17 @@ export function Vendors() {
         />
       )}
 
+      {isAdmin && disabling && (
+        <DisableVendorModal
+          vendor={disabling}
+          onClose={() => setDisabling(null)}
+          onDisabled={() => {
+            setDisabling(null);
+            load();
+          }}
+        />
+      )}
+
       {tab === 'bulk' && isAdmin ? (
         <VendorBulkUpload onImported={() => { void load(); }} />
       ) : (
@@ -151,7 +164,7 @@ export function Vendors() {
                   <td>{v.tatDays === null ? '—' : `${v.tatDays} ${v.tatDays === 1 ? 'day' : 'days'}`}</td>
                   <td>{v._count?.productLinks ?? 0}</td>
                   <td><span className={v.isActive ? 'status status-on' : 'status status-off'}>{v.isActive ? 'Active' : 'Disabled'}</span></td>
-                  {isAdmin && <td><div className="row-actions"><button className="btn btn-quiet btn-sm" onClick={() => setEditing(v)}>Edit</button><button className="btn btn-quiet btn-sm" onClick={() => toggle(v)}>{v.isActive ? 'Disable' : 'Enable'}</button></div></td>}
+                  {isAdmin && <td><div className="row-actions"><button className="btn btn-quiet btn-sm" onClick={() => setEditing(v)}>Edit</button><button className="btn btn-quiet btn-sm" onClick={() => (v.isActive ? setDisabling(v) : void enable(v))}>{v.isActive ? 'Disable' : 'Enable'}</button></div></td>}
                 </tr>)}
                 {!sorted.length && <tr><td colSpan={isAdmin ? 8 : 7} className="muted">{loading ? 'Loading vendors…' : query ? 'No vendors match your search.' : 'No vendors yet. An admin can add them here.'}</td></tr>}
               </tbody>

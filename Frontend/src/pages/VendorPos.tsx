@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useLive } from '../lib/live';
@@ -11,6 +11,8 @@ import { InfoTip } from '../components/InfoTip';
 import { SortBar, SortTh, useSort } from '../components/sorting';
 import { ReceiptProgress, TableLoading } from '../components/TableFeedback';
 import { usePpoEnabled } from '../lib/settings';
+import '../styles/purchase-orders.css';
+
 interface PoRow {
   id: string;
   number: string;
@@ -20,7 +22,7 @@ interface PoRow {
   /** The TAT the PO was raised with (the vendor's current one while it is a draft). */
   tatDays: number | null;
   vendor: { id: string; name: string; tatDays: number | null };
-  salesOrder: { id: string; poNo: string; expectedDate: string | null };
+  salesOrder: { id: string; poNo: string; expectedDate: string | null; createdAt: string };
   lines: number;
   units: number;
   dispatched: number;
@@ -88,16 +90,25 @@ type View = 'all' | 'draft' | 'raised' | 'open' | 'received';
 /** Which tab a PO sits under. Open = accepted and still owed by the vendor. */
 const VIEW_OF: Record<PoStatusValue, View> = { DRAFT: 'draft', RAISED: 'raised', ACCEPTED: 'open', PART_RECEIVED: 'open', RECEIVED: 'received' };
 
-const COLLAPSED_KEY = 'erp:po-groups-collapsed';
+const FOLDS_KEY = 'erp:po-groups-open';
 
 /** "2 draft · 1 accepted": how a sales order's POs stand, for its group header. */
-const STATUS_WORDS: Record<PoStatusValue, string> = { DRAFT: 'draft', RAISED: 'raised', ACCEPTED: 'accepted', PART_RECEIVED: 'partially received', RECEIVED: 'received' };
+const STATUS_WORDS: Record<PoStatusValue, string> = { DRAFT: 'draft', RAISED: 'awaiting vendor', ACCEPTED: 'accepted', PART_RECEIVED: 'partially received', RECEIVED: 'received' };
 const statusSummary = (orders: { status: PoStatusValue }[]) =>
   (Object.keys(STATUS_WORDS) as PoStatusValue[])
     .map((st) => [st, orders.filter((o) => o.status === st).length] as const)
     .filter(([, n]) => n)
     .map(([st, n]) => `${n} ${STATUS_WORDS[st]}`)
     .join(' · ');
+
+/** The icon on each status card. */
+const ICONS: Record<string, ReactNode> = {
+  all: <path d="M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm2 6h6m-6 4h6m-6 4h3" />,
+  draft: <path d="M21 3 10 14M21 3l-7 18-4-7-7-4 18-7Z" />,
+  raised: <path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4v5l3 2" />,
+  open: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />,
+  received: <path d="m5 12.5 4.5 4.5L19 7.5" />,
+};
 
 const money = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const units = (n: number) => n.toLocaleString('en-IN');
@@ -122,27 +133,22 @@ export function VendorPos() {
   const [q, setQ] = useState('');
   const [view, setView] = useState<View>('all');
   const [vendorId, setVendorId] = useState('');
-  // sales order groups folded away by this viewer; remembered in this browser only
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => {
+  // sales orders this viewer opened (true) or minimised (false); remembered in this browser only
+  const [folds, setFolds] = useState<Record<string, boolean>>(() => {
     try {
-      return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]'));
+      return JSON.parse(localStorage.getItem(FOLDS_KEY) ?? '{}') ?? {};
     } catch {
-      return new Set();
+      return {};
     }
   });
-  const saveCollapsed = (next: Set<string>) => {
-    setCollapsed(next);
+  const setOpen = (ids: string[], open: boolean) => {
+    const next = { ...folds, ...Object.fromEntries(ids.map((id) => [id, open])) };
+    setFolds(next);
     try {
-      localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]));
+      localStorage.setItem(FOLDS_KEY, JSON.stringify(next));
     } catch {
       // storage blocked: folding still works for this visit
     }
-  };
-  const toggleGroup = (id: string) => {
-    const next = new Set(collapsed);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    saveCollapsed(next);
   };
   const [error, setError] = useState('');
 
@@ -254,7 +260,8 @@ export function VendorPos() {
     const amount = list.some((r) => r.amount === null) ? null : list.reduce((n, r) => n + (r.amount ?? 0), 0);
     return { count: list.length, units: list.reduce((n, r) => n + r.units, 0), outstanding: list.reduce((n, r) => n + r.outstanding, 0), inTransit: list.reduce((n, r) => n + r.inTransit, 0), amount };
   };
-  const cards: { view: View; label: string; note: (m: ReturnType<typeof metric>) => string }[] = isVendor
+  type Metric = ReturnType<typeof metric>;
+  const cards: { view: View; label: string; note: (m: Metric) => string; icon?: string; tone?: (m: Metric) => 'good' | 'warn' | undefined }[] = isVendor
     ? [
         { view: 'all', label: 'All orders', note: (m) => `${m.units.toLocaleString('en-IN')} units` },
         { view: 'raised', label: 'To accept', note: (m) => (m.count ? `${m.units.toLocaleString('en-IN')} units waiting for you` : 'nothing new') },
@@ -262,11 +269,11 @@ export function VendorPos() {
         { view: 'received', label: 'Completed', note: (m) => (m.count ? `fully delivered · ${m.units.toLocaleString('en-IN')} units` : 'no PO fully delivered yet') },
       ]
     : [
-        { view: 'all', label: 'Total POs', note: (m) => `${m.units.toLocaleString('en-IN')} units${m.amount === null ? '' : ` · ₹${money(m.amount)}`}` },
-        { view: 'draft', label: 'To raise', note: (m) => (m.count ? `${m.units.toLocaleString('en-IN')} units not sent to vendors` : 'all raised') },
-        { view: 'raised', label: 'Awaiting vendor', note: (m) => (m.count ? `${m.units.toLocaleString('en-IN')} units to be accepted` : 'none waiting') },
-        { view: 'open', label: 'Open', note: (m) => `${m.outstanding.toLocaleString('en-IN')} units outstanding · ${m.inTransit.toLocaleString('en-IN')} in transit` },
-        { view: 'received', label: 'Received', note: (m) => (m.count ? `fully received · ${m.units.toLocaleString('en-IN')} units` : 'no PO fully received yet') },
+        { view: 'all', icon: 'all', label: 'Total POs', note: (m) => `${units(m.units)} units${m.amount === null ? '' : ` · ₹${money(m.amount)}`}` },
+        { view: 'draft', icon: 'draft', label: 'To raise', note: (m) => (m.count ? `${units(m.units)} units not raised yet` : 'All raised'), tone: (m) => (m.count ? 'warn' : 'good') },
+        { view: 'raised', icon: 'raised', label: 'Awaiting vendor', note: (m) => (m.count ? `${units(m.units)} units to accept` : 'None waiting'), tone: (m) => (m.count ? 'warn' : undefined) },
+        { view: 'open', icon: 'open', label: 'Open', note: (m) => `${units(m.outstanding)} units outstanding${m.inTransit ? ` · ${units(m.inTransit)} in transit` : ''}` },
+        { view: 'received', icon: 'received', label: 'Received', note: (m) => (m.count ? `${units(m.units)} units fully received` : 'None fully received yet'), tone: (m) => (m.count ? 'good' : undefined) },
       ];
 
   const groups = useMemo(() => {
@@ -276,80 +283,12 @@ export function VendorPos() {
       group.orders.push(order);
       bySalesOrder.set(order.salesOrder.id, group);
     }
-    return [...bySalesOrder.values()];
+    // newest sales order first
+    return [...bySalesOrder.values()].sort((a, b) => b.salesOrder.createdAt.localeCompare(a.salesOrder.createdAt));
   }, [shown]);
 
-  return (
+  const modals = (
     <>
-      <header className="page-head tone-violet">
-        <h1>Purchase Orders</h1>
-        <p>{isVendor
-          ? ppoEnabled
-            ? 'These are purchase orders sent to you. First confirm quantities under Pre Purchase Orders. The final purchase order appears after the sales order is confirmed.'
-            : 'These are purchase orders sent to you. You can accept all units, or fewer. Units you cannot supply go to another vendor.'
-          : ppoEnabled
-            ? 'What each vendor has to supply. Final purchase orders are created after every vendor confirms the Pre Purchase Order quantities.'
-            : 'What each vendor has to supply. Draft purchase orders are created after segregation. Only an admin can raise them.'}</p>
-      </header>
-      <div className="po-metrics" role="tablist" aria-label="Purchase orders by status">
-        {cards.map((c) => {
-          const m = metric(c.view);
-          return (
-            <button key={c.view} type="button" role="tab" aria-selected={view === c.view} className={view === c.view ? 'po-metric active' : 'po-metric'} onClick={() => setView(c.view)}>
-              <span className="po-metric-label">{c.label}</span>
-              <strong className="po-metric-value">{rows ? m.count : '—'}</strong>
-              <span className="po-metric-note">{rows ? c.note(m) : ''}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {isVendor
-        ? shown.length > 0 && <VendorDeliveryProgress rows={shown} p={progress} />
-        : rows && rows.length > 0 && <ProgressStrip p={progress} grns={byAsin ? null : shown.reduce((n, r) => n + r.grns, 0)} />}
-
-      {error && <div className="alert" style={{ marginBottom: 18 }}>{error}</div>}
-
-      {!isVendor && (
-        <div className="subtabs" role="tablist" aria-label="Show purchase orders">
-          <button type="button" role="tab" aria-selected={!byAsin} className={byAsin ? 'subtab' : 'subtab active'} onClick={() => setByAsin(false)}>By purchase order</button>
-          <button type="button" role="tab" aria-selected={byAsin} className={byAsin ? 'subtab active' : 'subtab'} onClick={() => setByAsin(true)}>By ASIN</button>
-        </div>
-      )}
-
-      <div className="list-toolbar">
-        <span className="muted">
-          {byAsin
-            ? asins ? `${shownAsins.length}${needle || view !== 'all' || vendorId ? ` of ${asins.length}` : ''} ASINs` : ''
-            : rows ? `${needle || view !== 'all' || vendorId ? `${shown.length} of ${rows.length}` : rows.length} purchase orders${isVendor ? '' : ` across ${groups.length} sales orders`}` : ''}
-        </span>
-        <div className="po-filters">
-          {!isVendor && groups.length > 1 && (
-            <div className="group-toggles">
-              <button type="button" className="btn btn-quiet btn-sm" onClick={() => saveCollapsed(new Set())}>Expand all</button>
-              <button type="button" className="btn btn-quiet btn-sm" onClick={() => saveCollapsed(new Set(groups.map((g) => g.salesOrder.id)))}>Collapse all</button>
-            </div>
-          )}
-          {!isVendor && (
-            <select className="input" aria-label="Filter by vendor" value={vendorId} onChange={(e) => setVendorId(e.target.value)}>
-              <option value="">All vendors</option>
-              {vendors.map((v) => (
-                <option key={v.id} value={v.id}>{v.name}</option>
-              ))}
-            </select>
-          )}
-          <input
-            className="input search-box"
-            type="search"
-            aria-label={byAsin ? 'Search ASINs' : 'Search purchase orders'}
-            placeholder={byAsin ? 'Search ASIN, SKU or item name' : isVendor ? 'Search PO number or sales order' : 'Search PO number, vendor or sales order'}
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-          />
-        </div>
-      </div>
-
-
       {accepting && (
         <Modal title={`Accept ${accepting.number}?`} onClose={() => setAccepting(null)}>
           <p className="muted" style={{ marginBottom: 20 }}>
@@ -404,71 +343,167 @@ export function VendorPos() {
           </div>
         </Modal>
       )}
+    </>
+  );
 
-      {byAsin && (asins === null ? !error && <TableLoading label="Loading products…" /> : shownAsins.length ? <AsinTable groups={shownAsins} /> : (
-        <div className="card empty-list muted">{needle || view !== 'all' || vendorId ? 'No ASINs match.' : 'No purchase orders yet. They appear when a sales order is confirmed.'}</div>
-      ))}
-      {!byAsin && rows === null && !error && <TableLoading label="Loading purchase orders…" />}
-      {!byAsin && !!shown.length && (isVendor ?<PoTable rows={shown} isVendor canRaise={false} onRaise={setRaising} onAccept={(row) => ppoEnabled ? setAccepting(row) : navigate(`/purchase-orders/${row.id}`)} sortKey="erp:sort:purchase-orders" /> : <div className="purchase-groups">
-        {groups.map((group) => {
-          const open = !collapsed.has(group.salesOrder.id);
-          const drafts = group.orders.filter((o) => o.status === 'DRAFT');
-          return (
-            <section key={group.salesOrder.id} className={open ? 'purchase-group' : 'purchase-group folded'}>
-              <div className="purchase-group-head">
-                <div>
-                  {/* minimise / maximise this sales order's POs */}
-                  <button
-                    type="button"
-                    className="group-toggle"
-                    aria-expanded={open}
-                    aria-label={`${open ? 'Minimise' : 'Maximise'} sales order ${group.salesOrder.poNo}`}
-                    title={open ? 'Minimise' : 'Maximise'}
-                    onClick={() => toggleGroup(group.salesOrder.id)}
-                  >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true">
-                      {open ? <path d="M5 12h14" /> : <path d="M12 5v14M5 12h14" />}
-                    </svg>
-                  </button>
-                  <span>Sales order</span>
-                  <Link to={`/sales-orders/${group.salesOrder.id}`}>{group.salesOrder.poNo}</Link>
-                </div>
-                <div className="purchase-group-meta">
-                  <p>
-                    {group.orders.length} purchase {group.orders.length === 1 ? 'order' : 'orders'} <span aria-hidden="true">·</span> {group.orders.reduce((sum, order) => sum + order.units, 0)} units
-                    {group.orders.some((o) => o.received) && <> <span aria-hidden="true">·</span> {group.orders.reduce((sum, order) => sum + order.received, 0)} GRN done</>}
-                    <span className="group-status"> <span aria-hidden="true">·</span> {statusSummary(group.orders)}</span>
-                  </p>
-                  {canRaise && drafts.length > 0 && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={busy}
-                      onClick={() => setRaisingAll({ salesOrderId: group.salesOrder.id, poNo: group.salesOrder.poNo, drafts })}
-                    >
-                      Raise all ({drafts.length})
-                    </button>
-                  )}
-                </div>
-              </div>
-              {open && <PoTable rows={group.orders} isVendor={false} canRaise={canRaise} onRaise={setRaising} onAccept={setAccepting} sortKey={`erp:sort:po-group:${group.salesOrder.id}`} />}
-            </section>
-          );
-        })}
-      </div>)}
-      {!byAsin && rows && !shown.length && (
-        <div className="card table-wrap">
-          <table className="cards nowrap">
-            <tbody>
-              <tr>
-                <td className="muted">
-                  {needle || view !== 'all' || vendorId ? 'No purchase orders match.' : isVendor ? 'No purchase orders have been raised to you yet.' : 'No purchase orders yet. They appear when a sales order is confirmed.'}
-                </td>
-              </tr>
-            </tbody>
-          </table>
+  const filtered = !!needle || view !== 'all' || !!vendorId;
+  const metrics = (
+    <div className="po-metrics" role="tablist" aria-label="Purchase orders by status" data-slides={isVendor ? undefined : '.po-delivery > .po-bar, .po-delivery-tiles, .po-list-body'}>
+      {cards.map((c) => {
+        const m = metric(c.view);
+        const tone = c.tone?.(m);
+        return (
+          <button key={c.view} type="button" role="tab" aria-selected={view === c.view} className={view === c.view ? 'po-metric active' : 'po-metric'} onClick={() => setView(c.view)}>
+            <span className="po-metric-label">{c.label}</span>
+            <strong className="po-metric-value">{rows ? m.count : '—'}</strong>
+            <span className={rows && tone ? `po-metric-note ${tone}` : 'po-metric-note'}>{rows ? c.note(m) : ''}</span>
+            {c.icon && (
+              <span className="po-metric-icon">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ICONS[c.icon]}</svg>
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+  const search = (
+    <input
+      className="input search-box"
+      type="search"
+      aria-label={byAsin ? 'Search ASINs' : 'Search purchase orders'}
+      placeholder={byAsin ? 'Search ASIN, SKU or item name' : isVendor ? 'Search PO number or sales order' : 'Search PO number, vendor or sales order'}
+      value={q}
+      onChange={(e) => setQ(e.target.value)}
+    />
+  );
+
+  if (isVendor) {
+    return (
+      <>
+        <header className="page-head tone-violet">
+          <h1>Purchase Orders</h1>
+          <p>{ppoEnabled
+            ? 'These are purchase orders sent to you. First confirm quantities under Pre Purchase Orders. The final purchase order appears after the sales order is confirmed.'
+            : 'These are purchase orders sent to you. You can accept all units, or fewer. Units you cannot supply go to another vendor.'}</p>
+        </header>
+        {metrics}
+        {shown.length > 0 && <VendorDeliveryProgress rows={shown} p={progress} />}
+        {error && <div className="alert" style={{ marginBottom: 18 }}>{error}</div>}
+        <div className="list-toolbar">
+          <span className="muted">{rows ? `${filtered ? `${shown.length} of ${rows.length}` : rows.length} purchase orders` : ''}</span>
+          <div className="po-filters">{search}</div>
         </div>
-      )}
+        {modals}
+        {rows === null && !error && <TableLoading label="Loading purchase orders…" />}
+        {!!shown.length && <VendorPoTable rows={shown} onAccept={(row) => ppoEnabled ? setAccepting(row) : navigate(`/purchase-orders/${row.id}`)} />}
+        {rows && !shown.length && (
+          <div className="card empty-list muted">{filtered ? 'No purchase orders match.' : 'No purchase orders have been raised to you yet.'}</div>
+        )}
+      </>
+    );
+  }
+
+  // until the viewer chooses, the newest sales order is open and older ones are minimised; a filter opens every match
+  const isOpen = (id: string) => folds[id] ?? (filtered || id === groups[0]?.salesOrder.id);
+  const groupIds = groups.map((g) => g.salesOrder.id);
+  const count = (orders: PoRow[]) => `${orders.length} purchase ${orders.length === 1 ? 'order' : 'orders'}`;
+  const raiseAllButton = ({ salesOrder, orders }: (typeof groups)[number]) => {
+    const drafts = orders.filter((o) => o.status === 'DRAFT');
+    return canRaise && drafts.length > 0 && (
+      <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setRaisingAll({ salesOrderId: salesOrder.id, poNo: salesOrder.poNo, drafts })}>
+        Raise all ({drafts.length})
+      </button>
+    );
+  };
+  const orderTable = ({ salesOrder, orders }: (typeof groups)[number]) => (
+    <StaffPoTable key={salesOrder.id} rows={orders} canRaise={canRaise} onRaise={setRaising} sortKey={`erp:sort:po-group:${salesOrder.id}`} />
+  );
+
+  return (
+    <>
+      <div className="po-page">
+        <header className="po-page-head">
+          <div>
+            <h1>Purchase Orders</h1>
+            <p>{ppoEnabled
+              ? 'What each vendor has to supply. Final purchase orders are created after every vendor confirms the Pre Purchase Order quantities.'
+              : 'What each vendor has to supply. Only an admin can raise draft purchase orders.'}</p>
+          </div>
+          <div className="po-switch" role="tablist" aria-label="Show purchase orders" data-slides=".po-list-body">
+            <button type="button" role="tab" aria-selected={!byAsin} onClick={() => setByAsin(false)}>By purchase order</button>
+            <button type="button" role="tab" aria-selected={byAsin} onClick={() => setByAsin(true)}>By ASIN</button>
+          </div>
+        </header>
+
+        {metrics}
+        {rows && rows.length > 0 && <DeliveryProgress p={progress} grns={byAsin ? null : shown.reduce((n, r) => n + r.grns, 0)} />}
+        {error && <div className="alert">{error}</div>}
+
+        <section className="card po-list" aria-label="Purchase order list">
+          <div className="po-list-head">
+            <div className="po-list-title">
+              <span>
+                {byAsin
+                  ? asins ? `${shownAsins.length}${filtered ? ` of ${asins.length}` : ''} ASINs` : ''
+                  : rows ? `${filtered ? `${shown.length} of ${rows.length}` : rows.length} purchase orders in ${groups.length} sales ${groups.length === 1 ? 'order' : 'orders'}` : ''}
+              </span>
+              {!byAsin && groups.length > 1 && (
+                <div className="group-toggles">
+                  <button type="button" className="btn btn-quiet btn-sm" onClick={() => setOpen(groupIds, true)}>Expand all</button>
+                  <button type="button" className="btn btn-quiet btn-sm" onClick={() => setOpen(groupIds, false)}>Collapse all</button>
+                </div>
+              )}
+            </div>
+            <div className="po-filters">
+              <select className="input" aria-label="Filter by vendor" value={vendorId} onChange={(e) => setVendorId(e.target.value)}>
+                <option value="">All vendors</option>
+                {vendors.map((v) => (
+                  <option key={v.id} value={v.id}>{v.name}</option>
+                ))}
+              </select>
+              {search}
+            </div>
+          </div>
+
+          <div className="po-list-body">
+            {byAsin ? (
+              asins === null ? !error && <TableLoading label="Loading products…" />
+                : shownAsins.length ? <AsinTable groups={shownAsins} />
+                : <div className="empty-list">{filtered ? 'No ASINs match.' : 'No purchase orders yet. They appear when a sales order is confirmed.'}</div>
+            ) : rows === null ? !error && <TableLoading label="Loading purchase orders…" />
+              : !shown.length ? <div className="empty-list">{filtered ? 'No purchase orders match.' : 'No purchase orders yet. They appear when a sales order is confirmed.'}</div>
+              : groups.map((group) => {
+                const { salesOrder, orders } = group;
+                const open = isOpen(salesOrder.id);
+                return (
+                  <section key={salesOrder.id} className="po-group">
+                    <div className="po-group-head">
+                      {/* minimise / maximise this sales order's POs */}
+                      <button
+                        type="button"
+                        className="group-toggle"
+                        aria-expanded={open}
+                        aria-label={`${open ? 'Minimise' : 'Maximise'} sales order ${salesOrder.poNo}`}
+                        title={open ? 'Minimise' : 'Maximise'}
+                        onClick={() => setOpen([salesOrder.id], !open)}
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true">
+                          {open ? <path d="M5 12h14" /> : <path d="M12 5v14M5 12h14" />}
+                        </svg>
+                      </button>
+                      <h2>Sales order <Link to={`/sales-orders/${salesOrder.id}`}>{salesOrder.poNo}</Link></h2>
+                      <span>Created {formatDate(salesOrder.createdAt)} · {count(orders)} · {units(orders.reduce((sum, o) => sum + o.units, 0))} units · {statusSummary(orders)}</span>
+                      {raiseAllButton(group)}
+                    </div>
+                    {open && orderTable(group)}
+                  </section>
+                );
+              })}
+          </div>
+        </section>
+      </div>
+      {modals}
     </>
   );
 }
@@ -489,12 +524,10 @@ function DueBy({ row }: { row: PoRow }) {
 const SORT_BY = {
   number: (r: PoRow) => r.number,
   vendor: (r: PoRow) => r.vendor.name,
-  created: (r: PoRow) => new Date(r.createdAt).getTime(),
   // only deadlines still running sort; met ones go last
   due: (r: PoRow) => { const d = deadlineOf(r); return d.alert && d.alert.tone !== 'idle' ? d.date : null; },
   lines: (r: PoRow) => r.lines,
   units: (r: PoRow) => r.units,
-  dispatched: (r: PoRow) => (notStarted(r.status) ? null : r.dispatched),
   received: (r: PoRow) => (notStarted(r.status) ? null : r.received),
   short: (r: PoRow) => (notStarted(r.status) ? null : r.short),
   outstanding: (r: PoRow) => (isOpenPo(r.status) ? r.outstanding : null),
@@ -503,20 +536,42 @@ const SORT_BY = {
   status: (r: PoRow) => ({ DRAFT: 0, RAISED: 1, ACCEPTED: 2, PART_RECEIVED: 3, RECEIVED: 4 })[r.status],
 };
 
+const VENDOR_SORT_BY = {
+  ...SORT_BY,
+  created: (r: PoRow) => new Date(r.createdAt).getTime(),
+  dispatched: (r: PoRow) => (notStarted(r.status) ? null : r.dispatched),
+  outstanding: (r: PoRow) => (isOpenPo(r.status) ? Math.max(0, r.outstanding - r.inTransit) : null),
+};
+
+/** How our team reads a PO's status on this page: a raised PO is one waiting on its vendor. */
+const LIST_STATUS: Record<PoStatusValue, { label: string; tone: string }> = {
+  DRAFT: { label: 'Draft', tone: 'draft' },
+  RAISED: { label: 'Awaiting vendor', tone: 'waiting' },
+  ACCEPTED: { label: 'Accepted', tone: 'open' },
+  PART_RECEIVED: { label: 'Partially received', tone: 'open' },
+  RECEIVED: { label: 'Received', tone: 'received' },
+};
+
+function ListStatus({ status }: { status: PoStatusValue }) {
+  const { label, tone } = LIST_STATUS[status];
+  return <span className={`po-tag ${tone}`}>{label}</span>;
+}
+
+/** The vendor's initial, in a colour that stays the same for that vendor. */
+function VendorName({ name }: { name: string }) {
+  const tone = [...name].reduce((sum, c) => sum + c.charCodeAt(0), 0) % 6;
+  return <span className="po-vendor"><span className={`po-vendor-mark tone-${tone}`} aria-hidden="true">{name.trim().charAt(0).toUpperCase()}</span>{name}</span>;
+}
+
+const dash = <span className="muted">—</span>;
+const zero = <span className="muted">0</span>;
+
 /**
- * One table of POs: a vendor's whole list, or one sales order's group. Each keeps its own sort, so sorting one
- * sales order never reorders another; `sortKey` remembers the choice per table in this browser.
+ * One sales order's POs, for our team. Each keeps its own sort, so sorting one sales order never reorders another;
+ * `sortKey` remembers the choice per table in this browser. A draft carries its Raise button beside its status.
  */
-function PoTable({ rows, isVendor, canRaise, onRaise, onAccept, sortKey }: {
-  rows: PoRow[];
-  isVendor: boolean;
-  canRaise: boolean;
-  onRaise: (r: PoRow) => void;
-  onAccept: (r: PoRow) => void;
-  sortKey: string;
-}) {
-  const { sorted, sorting } = useSort(rows, isVendor ? { ...SORT_BY, outstanding: (r: PoRow) => isOpenPo(r.status) ? Math.max(0, r.outstanding - r.inTransit) : null } : SORT_BY, { key: 'number', dir: 'desc' }, sortKey);
-  const remainingLabel = isVendor ? 'To send' : 'Outstanding';
+function StaffPoTable({ rows, canRaise, onRaise, sortKey }: { rows: PoRow[]; canRaise: boolean; onRaise: (r: PoRow) => void; sortKey: string }) {
+  const { sorted, sorting } = useSort(rows, SORT_BY, { key: 'number', dir: 'desc' }, sortKey);
   return (
     <>
       <div className="mobile-sort">
@@ -524,7 +579,88 @@ function PoTable({ rows, isVendor, canRaise, onRaise, onAccept, sortKey }: {
           sorting={sorting}
           options={[
             { key: 'number', label: 'PO' },
-            ...(isVendor ? [] : [{ key: 'vendor', label: 'Vendor' }]),
+            { key: 'vendor', label: 'Vendor' },
+            { key: 'due', label: 'Due by' },
+            { key: 'lines', label: 'SKUs' },
+            { key: 'units', label: 'Units' },
+            { key: 'received', label: 'GRN done' },
+            { key: 'short', label: 'Short' },
+            { key: 'outstanding', label: 'Outstanding' },
+            { key: 'amount', label: 'Amount' },
+            { key: 'duePay', label: 'Due' },
+            { key: 'status', label: 'Status' },
+          ]}
+        />
+      </div>
+      <div className="table-wrap">
+        <table className="cards nowrap">
+          <thead>
+            <tr>
+              <SortTh label="PO" k="number" sorting={sorting} />
+              <SortTh label="Vendor" k="vendor" sorting={sorting} />
+              <SortTh label="Due by" k="due" sorting={sorting} />
+              <SortTh label="SKUs" k="lines" sorting={sorting} align="right" />
+              <SortTh label="Units" k="units" sorting={sorting} align="right" />
+              <SortTh label="GRN done" k="received" sorting={sorting} />
+              <SortTh label="Short" k="short" sorting={sorting} align="right" />
+              <SortTh label="Outstanding" k="outstanding" sorting={sorting} align="right" />
+              <SortTh label="Amount (₹)" k="amount" sorting={sorting} align="right" />
+              <SortTh label="Due (₹)" k="duePay" sorting={sorting} align="right" />
+              <SortTh label="Status" k="status" sorting={sorting} />
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map((r) => {
+              const waiting = notStarted(r.status);
+              return (
+                <tr key={r.id}>
+                  <td data-label="PO"><Link className="record-link" to={`/purchase-orders/${r.id}`} title={`Created ${formatDate(r.createdAt)}`}>{r.number}</Link></td>
+                  <td data-label="Vendor"><VendorName name={r.vendor.name} /></td>
+                  <td data-label="Due by"><DueBy row={r} /></td>
+                  <td data-label="SKUs" className="po-num">{r.lines}</td>
+                  <td data-label="Units" className="po-num"><strong>{units(r.units)}</strong></td>
+                  <td data-label="GRN done">
+                    {waiting ? dash : (
+                      <span className="po-grn" title={`${units(r.dispatched)} dispatched · ${r.grns} ${r.grns === 1 ? 'GRN' : 'GRNs'}`}>
+                        <span className="po-bar" aria-hidden="true">
+                          <span className="received" style={{ flexGrow: r.received }} />
+                          <span className="transit" style={{ flexGrow: r.inTransit }} />
+                          <span style={{ flexGrow: Math.max(0, r.units - r.received - r.inTransit) }} />
+                        </span>
+                        <span><strong>{units(r.received)}</strong>{r.inTransit > 0 && <span className="cell-subtext">{units(r.inTransit)} in transit</span>}</span>
+                      </span>
+                    )}
+                  </td>
+                  <td data-label="Short" className="po-num">{waiting ? dash : r.short ? <strong className="short-qty">{units(r.short)}</strong> : zero}</td>
+                  <td data-label="Outstanding" className="po-num">{waiting ? dash : r.outstanding ? <strong>{units(r.outstanding)}</strong> : zero}</td>
+                  <td data-label="Amount (₹)" className="po-num">{r.amount === null ? '—' : money(r.amount)}</td>
+                  <td data-label="Due (₹)" className="po-num">{waiting ? dash : r.due === null ? '—' : r.due ? money(r.due) : <span className="muted">0.00</span>}</td>
+                  <td data-label="Status">
+                    <span className="po-status">
+                      <ListStatus status={r.status} />
+                      {canRaise && r.status === 'DRAFT' && <button type="button" className="btn btn-sm raise-btn" onClick={() => onRaise(r)}>Raise PO</button>}
+                    </span>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+/** A vendor's own purchase orders, with what is left to send and the Accept button. */
+function VendorPoTable({ rows, onAccept }: { rows: PoRow[]; onAccept: (r: PoRow) => void }) {
+  const { sorted, sorting } = useSort(rows, VENDOR_SORT_BY, { key: 'number', dir: 'desc' }, 'erp:sort:purchase-orders');
+  return (
+    <>
+      <div className="mobile-sort">
+        <SortBar
+          sorting={sorting}
+          options={[
+            { key: 'number', label: 'PO' },
             { key: 'created', label: 'Created' },
             { key: 'due', label: 'Due by' },
             { key: 'lines', label: 'SKUs' },
@@ -532,7 +668,7 @@ function PoTable({ rows, isVendor, canRaise, onRaise, onAccept, sortKey }: {
             { key: 'dispatched', label: 'Dispatched' },
             { key: 'received', label: 'GRN done' },
             { key: 'short', label: 'Short' },
-            { key: 'outstanding', label: remainingLabel },
+            { key: 'outstanding', label: 'To send' },
             { key: 'amount', label: 'Amount' },
             { key: 'duePay', label: 'Due' },
             { key: 'status', label: 'Status' },
@@ -544,7 +680,6 @@ function PoTable({ rows, isVendor, canRaise, onRaise, onAccept, sortKey }: {
           <thead>
             <tr>
               <SortTh label="PO" k="number" sorting={sorting} />
-              {!isVendor && <SortTh label="Vendor" k="vendor" sorting={sorting} />}
               <SortTh label="Created" k="created" sorting={sorting} />
               <SortTh label="Due by" k="due" sorting={sorting} />
               <SortTh label="SKUs" k="lines" sorting={sorting} />
@@ -552,52 +687,30 @@ function PoTable({ rows, isVendor, canRaise, onRaise, onAccept, sortKey }: {
               <SortTh label="Dispatched" k="dispatched" sorting={sorting} />
               <SortTh label="GRN done" k="received" sorting={sorting} />
               <SortTh label="Short" k="short" sorting={sorting} />
-              <SortTh label={remainingLabel} k="outstanding" sorting={sorting} />
+              <SortTh label="To send" k="outstanding" sorting={sorting} />
               <SortTh label="Amount (₹)" k="amount" sorting={sorting} />
               <SortTh label="Due (₹)" k="duePay" sorting={sorting} />
               <SortTh label="Status" k="status" sorting={sorting} />
-              {canRaise && <th>Action</th>}
             </tr>
           </thead>
           <tbody>
             {sorted.map((r) => {
-              const remaining = isVendor ? Math.max(0, r.outstanding - r.inTransit) : r.outstanding;
+              const waiting = notStarted(r.status);
+              const toSend = Math.max(0, r.outstanding - r.inTransit);
               return (
                 <tr key={r.id}>
                   <td><Link className="record-link" to={`/purchase-orders/${r.id}`}>{r.number}</Link></td>
-                  {!isVendor && <td>{r.vendor.name}</td>}
                   <td className="muted">{formatDate(r.createdAt)}</td>
                   <td><DueBy row={r} /></td>
                   <td>{r.lines}</td>
                   <td>{r.units}</td>
-                  {notStarted(r.status) ? (
-                    <>
-                      <td><span className="muted">—</span></td>
-                      <td><span className="muted">—</span></td>
-                      <td><span className="muted">—</span></td>
-                    </>
-                  ) : (
-                    <>
-                      <td title={`${r.dispatches} ${r.dispatches === 1 ? 'dispatch' : 'dispatches'}${r.inTransit ? `, ${r.inTransit} units in transit` : ''}`}>{r.dispatched || <span className="muted">0</span>}</td>
-                      <td title={`${r.grns} ${r.grns === 1 ? 'GRN' : 'GRNs'}`}><ReceiptProgress received={r.received} total={r.units} /></td>
-                      <td>{r.short ? <strong className="short-qty">{r.short}</strong> : <span className="muted">0</span>}</td>
-                    </>
-                  )}
-                  <td title={r.inTransit ? `${r.inTransit} in transit` : undefined}>
-                    {notStarted(r.status) ? <span className="muted">—</span> : remaining ? <strong>{remaining}</strong> : <span className="muted">0</span>}
-                  </td>
+                  <td title={waiting ? undefined : `${r.dispatches} ${r.dispatches === 1 ? 'dispatch' : 'dispatches'}${r.inTransit ? `, ${r.inTransit} units in transit` : ''}`}>{waiting ? dash : r.dispatched || zero}</td>
+                  <td title={waiting ? undefined : `${r.grns} ${r.grns === 1 ? 'GRN' : 'GRNs'}`}>{waiting ? dash : <ReceiptProgress received={r.received} total={r.units} />}</td>
+                  <td>{waiting ? dash : r.short ? <strong className="short-qty">{r.short}</strong> : zero}</td>
+                  <td title={r.inTransit ? `${r.inTransit} in transit` : undefined}>{waiting ? dash : toSend ? <strong>{toSend}</strong> : zero}</td>
                   <td>{r.amount === null ? '—' : money(r.amount)}</td>
-                  <td>{notStarted(r.status) ? <span className="muted">—</span> : r.due === null ? '—' : r.due ? money(r.due) : <span className="muted">0.00</span>}</td>
-                  <td>
-                    {isVendor && r.status === 'RAISED' ? (
-                      <button type="button" className="btn" onClick={() => onAccept(r)}>
-                        Accept PO
-                      </button>
-                    ) : (
-                      <PoStatus status={r.status} />
-                    )}
-                  </td>
-                  {canRaise && <td>{r.status === 'DRAFT' ? <button type="button" className="btn btn-sm raise-btn" onClick={() => onRaise(r)}>Raise PO</button> : <button type="button" className="btn btn-sm btn-quiet raise-btn raised-btn" disabled>Raised</button>}</td>}
+                  <td>{waiting ? dash : r.due === null ? '—' : r.due ? money(r.due) : <span className="muted">0.00</span>}</td>
+                  <td>{r.status === 'RAISED' ? <button type="button" className="btn" onClick={() => onAccept(r)}>Accept PO</button> : <PoStatus status={r.status} />}</td>
                 </tr>
               );
             })}
@@ -637,21 +750,24 @@ function VendorDeliveryProgress({ rows, p }: { rows: PoRow[]; p: Progress }) {
       </ul>
       <details className="vendor-delivery-details">
         <summary>View details</summary>
-        <ProgressStrip p={p} grns={rows.reduce((total, row) => total + row.grns, 0)} showBar={false} />
+        <ProgressStrip p={p} grns={rows.reduce((total, row) => total + row.grns, 0)} />
       </details>
     </section>
   );
 }
 
-function ProgressStrip({ p, grns, showBar = true }: { p: Progress; grns: number | null; showBar?: boolean }) {
-  const tiles = [
-    { label: 'Ordered', value: units(p.units), note: p.amount === null ? 'units on these POs' : `₹${money(p.amount)}`, info: 'All units on these purchase orders, including drafts not sent to vendors yet. The ₹ figure is their value at the vendors\' Wh TP.' },
-    { label: 'Dispatched', value: units(p.dispatched), note: `${pct(p.dispatched, p.units)} of ordered`, info: 'Every unit vendors have sent so far, whether it has reached us or not. A running total, counted up to the PO quantity.' },
-    { label: 'In transit', value: units(p.inTransit), note: 'sent, GRN pending', info: 'Sent by the vendor but not GRN\'d yet: on the road, or at our warehouse waiting to be counted. Moves to GRN done once counted.' },
-    { label: 'GRN done', value: units(p.received), note: `${pct(p.received, p.units)} received${grns === null ? '' : ` · ${grns} ${grns === 1 ? 'GRN' : 'GRNs'}`}`, info: 'Units counted in at our warehouse. When a dispatch is GRN\'d, its units move from In transit to here.' },
-    { label: 'Short at GRN', value: units(p.short), note: p.short ? 'came in under count' : 'nothing short', warn: p.short > 0, info: 'Units that arrived fewer than the vendor sent, over all GRNs. They go back to the vendor as outstanding until sent again.' },
-    { label: 'Outstanding', value: units(p.outstanding), note: 'still to be received', info: 'Ordered minus GRN done: what vendors still have to deliver. In-transit units are included, as they are not counted in yet.' },
-  ];
+const progressTiles = (p: Progress, grns: number | null) => [
+  { label: 'Ordered', value: p.units, note: p.amount === null ? 'units on these POs' : `₹${money(p.amount)}`, tone: '', info: 'All units on these purchase orders, including drafts not sent to vendors yet. The ₹ figure is their value at the vendors\' Wh TP.' },
+  { label: 'Dispatched', value: p.dispatched, note: `${pct(p.dispatched, p.units)} of ordered`, tone: '', info: 'Every unit vendors have sent so far, whether it has reached us or not. A running total, counted up to the PO quantity.' },
+  { label: 'In transit', value: p.inTransit, note: 'sent, GRN pending', tone: '', info: 'Sent by the vendor but not GRN\'d yet: on the road, or at our warehouse waiting to be counted. Moves to GRN done once counted.' },
+  { label: 'GRN done', value: p.received, note: `${pct(p.received, p.units)} received${grns === null ? '' : ` · ${grns} ${grns === 1 ? 'GRN' : 'GRNs'}`}`, tone: p.received ? 'received-qty' : '', info: 'Units counted in at our warehouse. When a dispatch is GRN\'d, its units move from In transit to here.' },
+  { label: 'Short at GRN', value: p.short, note: p.short ? 'came in under count' : 'nothing short', tone: p.short ? 'short-qty' : '', info: 'Units that arrived fewer than the vendor sent, over all GRNs. They go back to the vendor as outstanding until sent again.' },
+  { label: 'Outstanding', value: p.outstanding, note: 'still to be received', tone: '', info: 'Ordered minus GRN done: what vendors still have to deliver. In-transit units are included, as they are not counted in yet.' },
+];
+
+/** Every count behind a vendor's delivery bar. */
+function ProgressStrip({ p, grns }: { p: Progress; grns: number | null }) {
+  const tiles = progressTiles(p, grns);
   return (
     <div className="card po-progress" aria-label="Delivery progress of the listed purchase orders">
       {tiles.map((t, i) => (
@@ -660,15 +776,43 @@ function ProgressStrip({ p, grns, showBar = true }: { p: Progress; grns: number 
             <span className="po-progress-label">{t.label}</span>
             <InfoTip label={t.label} text={t.info} align={i >= tiles.length - 2 ? 'right' : undefined} />
           </span>
-          <strong className={t.warn ? 'po-progress-value short-qty' : 'po-progress-value'}>{t.value}</strong>
+          <strong className={t.tone === 'short-qty' ? 'po-progress-value short-qty' : 'po-progress-value'}>{units(t.value)}</strong>
           <span className="po-progress-note">{t.note}</span>
         </div>
       ))}
-      {showBar && <span className="po-progress-bar" aria-hidden="true">
-        <span className="received" style={{ width: pct(p.received, p.units) }} />
-        <span className="transit" style={{ width: pct(p.inTransit, p.units) }} />
-      </span>}
     </div>
+  );
+}
+
+/** Where the listed POs' units are: received, in transit, and still with vendors. */
+function DeliveryProgress({ p, grns }: { p: Progress; grns: number | null }) {
+  const rest = Math.max(0, p.units - p.received - p.inTransit);
+  const tiles = progressTiles(p, grns);
+  return (
+    <section className="card po-delivery" aria-labelledby="po-delivery-title">
+      <header>
+        <h2 id="po-delivery-title">Delivery progress</h2>
+        <span><strong>{pct(p.received, p.units)} received</strong>{grns !== null && ` · ${grns} ${grns === 1 ? 'GRN' : 'GRNs'}`}</span>
+      </header>
+      <div className="po-bar po-bar-lg" role="img" aria-label={`${units(p.received)} units received, ${units(p.inTransit)} in transit, ${units(rest)} still to come`}>
+        {p.received > 0 && <span className="received" style={{ flexGrow: p.received }} />}
+        {p.inTransit > 0 && <span className="transit" style={{ flexGrow: p.inTransit }} />}
+        {rest > 0 && <span className="rest" style={{ flexGrow: rest }} />}
+      </div>
+      <ul className="po-legend">
+        <li><span className="received" aria-hidden="true" />Received</li>
+        <li><span className="transit" aria-hidden="true" />In transit</li>
+        <li><span className="rest" aria-hidden="true" />Still to come</li>
+      </ul>
+      <div className="po-delivery-tiles">
+        {tiles.map((t, i) => (
+          <div key={t.label}>
+            <strong className={t.tone || undefined}>{units(t.value)}</strong>
+            <span>{t.label} <InfoTip label={t.label} text={t.info} align={i >= tiles.length - 2 ? 'right' : undefined} /></span>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -779,7 +923,7 @@ function AsinTable({ groups }: { groups: AsinGroup[] }) {
                                 <td><Link className="record-link" to={`/purchase-orders/${p.id}`}>{p.number}</Link></td>
                                 <td>{p.vendor.name}</td>
                                 <td><Link to={`/sales-orders/${p.salesOrder.id}`}>{p.salesOrder.poNo}</Link></td>
-                                <td><PoStatus status={p.status} /></td>
+                                <td><ListStatus status={p.status} /></td>
                                 <td>{p.units}</td>
                                 <td>{notStarted(p.status) ? <span className="muted">—</span> : p.dispatched}</td>
                                 <td>{p.inTransit || <span className="muted">0</span>}</td>

@@ -336,6 +336,16 @@ vendorsRouter.get(
   }),
 );
 
+/** How many of the vendor's purchase orders are not fully received yet, shown before an admin disables the vendor. */
+vendorsRouter.get(
+  '/:id/unfinished-orders',
+  requireRole('ADMIN'),
+  asyncHandler(async (req, res) => {
+    const count = await prisma.vendorPo.count({ where: { vendorId: String(req.params.id), status: { not: 'RECEIVED' } } });
+    res.json({ count });
+  }),
+);
+
 /** One vendor with its details, and the SKUs assigned to it (with this vendor's Wh TP). */
 vendorsRouter.get(
   '/:id',

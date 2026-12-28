@@ -972,12 +972,12 @@ export function DfPayments() {
 
           <div className="tabs" role="tablist" aria-label="Invoices by payment">
             {(vendor ? VENDOR_PAY_TABS : PAY_TABS).map(([value, label]) => (
-              <button key={value} type="button" role="tab" aria-selected={tab === value} className={tab === value ? 'tab active' : 'tab'} onClick={() => setTab(value)}>
+              <button key={value} type="button" role="tab" aria-selected={tab === value} aria-controls="df-invoices-by-payment" className={tab === value ? 'tab active' : 'tab'} onClick={() => setTab(value)}>
                 {label} ({data.invoices.filter((invoice) => inTab(invoice, value)).length})
               </button>
             ))}
           </div>
-          <div className="card table-wrap" style={{ marginBottom: 18 }}>
+          <div className="card table-wrap" id="df-invoices-by-payment" style={{ marginBottom: 18 }}>
             <table className="dense cards">
               <thead>
                 <tr>

@@ -1,0 +1,52 @@
+/* GRN shortages: one row per purchase order, opened with + to see its missing items */
+.gs-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 24px; margin-bottom: 14px; }
+.gs-head h1 { margin: 0; color: var(--text-main); font-size: 32px; font-weight: 700; line-height: 40px; letter-spacing: -.03em; }
+.gs-head p { margin: 2px 0 0; color: var(--text-secondary); font-size: 15px; line-height: 22px; }
+.gs-head p a, .gs-items-head a { color: var(--accent-text); font-weight: 600; }
+.gs-head .input { flex: 0 1 340px; min-width: 0; min-height: 42px; }
+
+.gs-table { width: 100%; }
+.gs-table thead th { padding-block: 12px; font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.gs-table :is(th, td):first-child { padding-left: 22px; }
+.gs-table :is(th, td):last-child { padding-right: 22px; text-align: right; }
+.gs-table .gs-num { text-align: center; font-variant-numeric: tabular-nums; }
+
+.gs-order { cursor: pointer; }
+.gs-order:hover { background: var(--bg-hover); }
+.gs-order > td { padding-block: 16px; }
+.gs-order > .gs-num { font-size: 20px; font-weight: 700; }
+.gs-po { display: flex; align-items: center; gap: 12px; }
+.gs-po-number { font-size: 16px; font-weight: 700; white-space: nowrap; }
+a.gs-po-number { color: var(--accent-text); }
+.gs-sub { display: block; margin-top: 2px; color: var(--text-secondary); font-size: 13px; font-weight: 400; line-height: 18px; }
+
+/* the opened order: a small heading, then one short line per item */
+.gs-items-head, .gs-item { background: var(--bg-hover); }
+.gs-table .gs-items-head > td { padding: 12px 22px 6px 62px; border-bottom: 0; color: var(--text-secondary); font-size: 13px; text-align: left; }
+.gs-table .gs-item > td { padding-block: 9px; }
+.gs-item > td:first-child { padding-left: 62px; }
+.gs-item > .gs-num { font-size: 15px; font-weight: 600; }
+.gs-item-name { display: flex; align-items: center; gap: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.gs-size { display: grid; flex: none; min-width: 64px; height: 30px; padding: 0 8px; place-items: center; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--bg-card); font-size: 13px; font-weight: 700; }
+.gs-item-state { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.gs-item-state.send { color: var(--gs-send); }
+.gs-item-state.way { color: var(--accent-text); }
+.gs-item-state.done { color: var(--success-text); }
+.gs-table td.gs-num.zero { color: var(--text-muted); font-weight: 500; }
+.gs-table td.gs-num.left { color: var(--gs-send); }
+
+.gs-table { --gs-send: #a8480c; --gs-send-soft: #fdeedd; }
+:root[data-theme='dark'] .gs-table { --gs-send: #f5bd94; --gs-send-soft: #4a2d18; }
+.gs-tag { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 20px; font-size: 13px; font-weight: 600; line-height: 18px; white-space: nowrap; }
+.gs-tag svg { flex: none; }
+.gs-tag.send { background: var(--gs-send-soft); color: var(--gs-send); }
+.gs-tag.way { background: var(--accent-soft); color: var(--accent-text); }
+.gs-tag.done { background: var(--success-soft); color: var(--success-text); }
+
+@media (max-width: 760px) {
+  .gs-head h1 { font-size: 28px; line-height: 36px; }
+  .gs-head .input { flex: 1 1 100%; }
+  .gs-table .gs-order > td, .gs-table .gs-item > td:first-child { padding-left: 0; }
+  .gs-table :is(.gs-order, .gs-item) > td { padding-right: 0; }
+  .gs-table .gs-items-head > td { padding: 0 !important; }
+}

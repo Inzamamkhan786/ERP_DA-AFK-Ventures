@@ -102,7 +102,7 @@ vendorPosRouter.get(
     const pos = await prisma.vendorPo.findMany({
       where: await visibleTo(req),
       orderBy: { seq: 'desc' },
-      include: { vendor: { select: { id: true, name: true, tatDays: true, gstPercent: true } }, salesOrder: { select: { id: true, poNo: true, expectedDate: true } } },
+      include: { vendor: { select: { id: true, name: true, tatDays: true, gstPercent: true } }, salesOrder: { select: { id: true, poNo: true, expectedDate: true, createdAt: true } } },
     });
     const allocations = pos.length
       ? await prisma.purchaseOrderAllocation.findMany({

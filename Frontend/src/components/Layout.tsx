@@ -1,10 +1,11 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { FieldFocus } from './FieldFocus';
 import { Logo } from './Logo';
 import { ResponsiveTables } from './ResponsiveTables';
+import { TabMotion } from './TabMotion';
 import type { Role } from '../lib/types';
 import { STAFF_NAV } from '../lib/nav';
 import { usePpoEnabled } from '../lib/settings';
@@ -187,16 +188,27 @@ export function Layout() {
 
   useEffect(() => () => window.clearTimeout(viewLoadingDone.current), []);
   const previousPath = useRef(location.pathname);
+  const nav = useRef<HTMLElement>(null);
+  /** Where the highlighted sidebar link was, so the highlight can slide from there. */
+  const activeTop = useRef<number | null>(null);
 
-  useEffect(() => {
+  // opening another page: it fades in and rises into place, and the sidebar highlight slides to its link.
+  // Runs before the browser paints, so the new page never shows for a frame first.
+  useLayoutEffect(() => {
+    const link = nav.current?.querySelector<HTMLElement>('a.active');
+    const from = activeTop.current;
+    activeTop.current = link?.offsetTop ?? null;
     if (previousPath.current === location.pathname) return;
     previousPath.current = location.pathname;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const transition = main.current?.animate(
-      [{ opacity: 0.72, translate: '0 5px' }, { opacity: 1, translate: '0 0' }],
-      { duration: 180, easing: 'ease-out' },
-    );
-    return () => transition?.cancel();
+    const timing = { duration: 380, easing: 'cubic-bezier(.22, 1, .36, 1)' };
+    const running = [main.current?.animate([{ opacity: 0, translate: '0 18px' }, { opacity: 1, translate: '0 0' }], timing)];
+    if (link && from !== null && from !== link.offsetTop) {
+      for (const pseudoElement of ['::before', '::after']) {
+        running.push(link.animate([{ translate: `0 ${from - link.offsetTop}px` }, { translate: '0 0' }], { ...timing, pseudoElement }));
+      }
+    }
+    return () => running.forEach((animation) => animation?.cancel());
   }, [location.pathname]);
   /** Phones: the sidebar is a drawer opened from the menu button. */
   const [open, setOpen] = useState(false);
@@ -269,6 +281,7 @@ export function Layout() {
   return (
     <div className="shell">
       <ResponsiveTables />
+      <TabMotion />
       <FieldFocus />
       <header className="mobilebar">
         <button type="button" className="menu-btn" aria-label="Open menu" aria-expanded={open} onClick={() => setOpen(true)}>
@@ -285,7 +298,7 @@ export function Layout() {
         <div className="brand">
           <Logo />
         </div>
-        <nav className="nav" aria-label="Primary" onClick={() => setOpen(false)}>
+        <nav className="nav" aria-label="Primary" ref={nav} onClick={() => setOpen(false)}>
           {user?.role === 'WAREHOUSE' ? (
             <>
               <span className="nav-group-label">Warehouse</span>

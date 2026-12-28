@@ -1,14 +1,6 @@
 import { useId, useState, type CSSProperties } from 'react';
+import { outstandingByStage, type StageKey } from '../lib/outstanding';
 import type { Funnel } from '../lib/types';
-
-const STAGES = [
-  ['allocated', 'No vendor assigned', 'Units on open sales orders that have yet to be assigned to a vendor.'],
-  ['raised', 'PO not raised', 'A vendor is assigned, but a purchase order has yet to be raised for these units.'],
-  ['accepted', 'Awaiting acceptance', 'The purchase order has been raised and is waiting for the vendor to accept it.'],
-  ['dispatched', 'Awaiting dispatch', 'The vendor accepted the purchase order and has yet to ship these units.'],
-  ['received', 'Dispatched, not received', 'The vendor shipped these units, but the warehouse has yet to record them as received. The in-transit count is part of this total.'],
-] as const;
-type StageKey = typeof STAGES[number][0];
 
 const formatUnits = (value: number) => value.toLocaleString('en-IN');
 
@@ -16,15 +8,7 @@ export function OverviewBacklog({ data }: { data: Funnel | null }) {
   const tooltipId = useId();
   const [activeStage, setActiveStage] = useState<StageKey | null>(null);
   const closeStage = (key: StageKey) => setActiveStage((active) => active === key ? null : active);
-  const outstanding = data ? Math.max(0, data.ordered - data.received) : 0;
-  let remaining = outstanding;
-  const stages = data ? STAGES.map(([key, label, description]) => {
-    // Constrain the cumulative stage counts so each outstanding unit belongs to one bar.
-    const next = Math.max(0, Math.min(remaining, data[key] - data.received));
-    const units = remaining - next;
-    remaining = next;
-    return { key, label, description, units };
-  }) : [];
+  const { outstanding, stages } = data ? outstandingByStage(data) : { outstanding: 0, stages: [] };
   const peak = Math.max(0, ...stages.map((stage) => stage.units));
   const inTransit = Math.min(data?.inTransit ?? 0, stages.at(-1)?.units ?? 0);
   const rawStep = Math.max(1, peak / 5);
@@ -38,7 +22,7 @@ export function OverviewBacklog({ data }: { data: Funnel | null }) {
       <header className="overview-panel-head">
         <div>
           <h2 id="overview-backlog-title">Outstanding units by stage</h2>
-          <p>Open sales orders</p>
+          <p>Where open sales order units are currently waiting</p>
         </div>
         {data && (
           <div className="overview-backlog-total">
@@ -60,7 +44,7 @@ export function OverviewBacklog({ data }: { data: Funnel | null }) {
             {stages.map(({ key, label, description, units }) => (
               <li
                 key={key}
-                className={units === peak ? 'overview-backlog-peak' : undefined}
+                className={units === 0 ? 'overview-backlog-zero' : units === peak ? 'overview-backlog-peak' : undefined}
                 onPointerEnter={(event) => {
                   if (event.pointerType === 'mouse') setActiveStage(key);
                 }}

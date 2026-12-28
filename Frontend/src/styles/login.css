@@ -1,0 +1,82 @@
+/* Sign-in page: the form on the left, the warehouse picture on the right */
+.login {
+  display: grid;
+  grid-template-columns: minmax(420px, 39%) minmax(0, 1fr);
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.login-panel {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  padding: 46px clamp(32px, 5.7vw, 110px);
+  background: var(--bg-card);
+  box-shadow: 12px 0 40px #14253b14;
+}
+.login-logo { display: block; width: 108px; height: auto; }
+.login-main { width: 100%; max-width: 440px; margin: auto; }
+.login-main h1, .login-main > p { text-align: center; }
+.login-main h1 { margin: 0; color: var(--text); font-size: 34px; font-weight: 700; line-height: 1.24; letter-spacing: -.035em; }
+.login-main > p { margin: 6px 0 0; color: var(--text-secondary); font-size: 15px; }
+.login-foot { margin: 0; color: var(--text-secondary); font-size: 13px; }
+
+.login-form { display: grid; gap: 18px; margin-top: 28px; }
+.login-form .field > label { color: var(--text); }
+.login-input { position: relative; }
+.login-input > svg { position: absolute; top: 50%; left: 15px; z-index: 1; color: var(--text-secondary); transform: translateY(-50%); pointer-events: none; }
+.login-input .input { width: 100%; height: 50px; padding-left: 45px; border-radius: 10px; }
+.login-input .input:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.login-input .input-toggle { color: var(--text-secondary); }
+.login-form .btn { height: 50px; margin-top: 4px; border-radius: 10px; font-size: 15px; }
+
+/* the picture keeps its night colours in light and dark mode */
+.login-art {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+  overflow: hidden;
+  background: linear-gradient(180deg, #14263f, #1d477a);
+}
+.login-art h2 { margin: 0; padding: 44px 56px 0; color: #fff; font-size: clamp(26px, 2.3vw, 40px); font-weight: 700; line-height: 1.22; letter-spacing: -.035em; text-wrap: balance; }
+.login-scene { display: block; flex: 1; width: 100%; min-height: 0; overflow: visible; }
+
+/* the van drives in from the left once, slows down and stops at its parking place on the right.
+   The wheels turn by the distance driven (one turn is 188px), with the same timing, so they stop together. */
+.login-scene { --van-from: -900px; --van-roll: -1719deg; --van-drive: 5.5s cubic-bezier(.3, .5, .4, 1) .6s backwards; }
+.login-van-wheel { transform-box: fill-box; transform-origin: center; }
+/* each puff waits, unseen, at the place the van will have reached when the puff appears */
+.login-puff { transform: translateX(calc(var(--van-from) * var(--puff-rest))); }
+.login-puff > * { opacity: 0; transform-box: fill-box; transform-origin: center; }
+.login-puff-dust { --puff-drift: -26px; }
+@media (prefers-reduced-motion: no-preference) {
+  .login-van { animation: login-van-drive var(--van-drive); }
+  .login-van-wheel { animation: login-van-roll var(--van-drive); }
+  .login-van-body { animation: login-van-bounce 420ms ease-in-out .6s 12 alternate; }
+  .login-puff > * { animation: login-puff var(--puff-time) ease-out var(--puff-delay); }
+}
+@keyframes login-van-drive { from { transform: translateX(var(--van-from)); } }
+@keyframes login-van-roll { from { transform: rotate(var(--van-roll)); } }
+@keyframes login-van-bounce { to { transform: translateY(-2px); } }
+@keyframes login-puff {
+  from { opacity: 0; transform: scale(.35); }
+  12% { opacity: .9; }
+  to { opacity: 0; transform: translate(var(--puff-drift, -14px), var(--puff-rise)) scale(1.5); }
+}
+
+/* phones and small tablets: the form first, a small picture under it */
+@media (max-width: 860px) {
+  .login { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(200px, 1fr); }
+  .login-panel { gap: 26px; padding: 32px 24px 26px; box-shadow: none; }
+  .login-logo { width: 92px; margin-inline: auto; }
+  .login-main { margin: 0 auto; }
+  .login-main h1 { font-size: 29px; }
+  .login-foot { text-align: center; }
+  .login-art { padding-top: 20px; }
+  .login-art h2 { display: none; }
+  /* a tablet shows more floor on each side, so the van starts further away */
+  .login-scene { max-height: 320px; margin-top: auto; --van-from: -1160px; --van-roll: -2215deg; }
+}
