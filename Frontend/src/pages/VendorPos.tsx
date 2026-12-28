@@ -261,19 +261,19 @@ export function VendorPos() {
     return { count: list.length, units: list.reduce((n, r) => n + r.units, 0), outstanding: list.reduce((n, r) => n + r.outstanding, 0), inTransit: list.reduce((n, r) => n + r.inTransit, 0), amount };
   };
   type Metric = ReturnType<typeof metric>;
-  const cards: { view: View; label: string; note: (m: Metric) => string; icon?: string; tone?: (m: Metric) => 'good' | 'warn' | undefined }[] = isVendor
+  const cards: { view: View; label: string; help: string; note: (m: Metric) => string; icon?: string; tone?: (m: Metric) => 'good' | 'warn' | undefined }[] = isVendor
     ? [
-        { view: 'all', label: 'All orders', note: (m) => `${m.units.toLocaleString('en-IN')} units` },
-        { view: 'raised', label: 'To accept', note: (m) => (m.count ? `${m.units.toLocaleString('en-IN')} units waiting for you` : 'nothing new') },
-        { view: 'open', label: 'Open orders', note: (m) => `${units(Math.max(0, m.outstanding - m.inTransit))} units to send` },
-        { view: 'received', label: 'Completed', note: (m) => (m.count ? `fully delivered · ${m.units.toLocaleString('en-IN')} units` : 'no PO fully delivered yet') },
+        { view: 'all', label: 'All orders', help: 'Every purchase order sent to you.', note: (m) => `${m.units.toLocaleString('en-IN')} units` },
+        { view: 'raised', label: 'To accept', help: 'New purchase orders waiting for you to accept.', note: (m) => (m.count ? `${m.units.toLocaleString('en-IN')} units waiting for you` : 'nothing new') },
+        { view: 'open', label: 'Open orders', help: 'You accepted these. The warehouse has not received all the units yet.', note: (m) => `${units(Math.max(0, m.outstanding - m.inTransit))} units to send` },
+        { view: 'received', label: 'Completed', help: 'The warehouse has received every unit. Nothing is left to send.', note: (m) => (m.count ? `fully delivered · ${m.units.toLocaleString('en-IN')} units` : 'no PO fully delivered yet') },
       ]
     : [
-        { view: 'all', icon: 'all', label: 'Total POs', note: (m) => `${units(m.units)} units${m.amount === null ? '' : ` · ₹${money(m.amount)}`}` },
-        { view: 'draft', icon: 'draft', label: 'To raise', note: (m) => (m.count ? `${units(m.units)} units not raised yet` : 'All raised'), tone: (m) => (m.count ? 'warn' : 'good') },
-        { view: 'raised', icon: 'raised', label: 'Awaiting vendor', note: (m) => (m.count ? `${units(m.units)} units to accept` : 'None waiting'), tone: (m) => (m.count ? 'warn' : undefined) },
-        { view: 'open', icon: 'open', label: 'Open', note: (m) => `${units(m.outstanding)} units outstanding${m.inTransit ? ` · ${units(m.inTransit)} in transit` : ''}` },
-        { view: 'received', icon: 'received', label: 'Received', note: (m) => (m.count ? `${units(m.units)} units fully received` : 'None fully received yet'), tone: (m) => (m.count ? 'good' : undefined) },
+        { view: 'all', icon: 'all', label: 'Total POs', help: 'Every purchase order, at any stage.', note: (m) => `${units(m.units)} units${m.amount === null ? '' : ` · ₹${money(m.amount)}`}` },
+        { view: 'draft', icon: 'draft', label: 'To raise', help: 'Drafts the vendor cannot see yet. An admin has to raise them.', note: (m) => (m.count ? `${units(m.units)} units not raised yet` : 'All raised'), tone: (m) => (m.count ? 'warn' : 'good') },
+        { view: 'raised', icon: 'raised', label: 'Awaiting vendor', help: 'Raised to the vendor, who has not accepted yet.', note: (m) => (m.count ? `${units(m.units)} units to accept` : 'None waiting'), tone: (m) => (m.count ? 'warn' : undefined) },
+        { view: 'open', icon: 'open', label: 'Open', help: 'The vendor accepted, but the warehouse has not received all the units yet.', note: (m) => `${units(m.outstanding)} units outstanding${m.inTransit ? ` · ${units(m.inTransit)} in transit` : ''}` },
+        { view: 'received', icon: 'received', label: 'Received', help: 'The warehouse has received every unit.', note: (m) => (m.count ? `${units(m.units)} units fully received` : 'None fully received yet'), tone: (m) => (m.count ? 'good' : undefined) },
       ];
 
   const groups = useMemo(() => {
@@ -353,7 +353,7 @@ export function VendorPos() {
         const m = metric(c.view);
         const tone = c.tone?.(m);
         return (
-          <button key={c.view} type="button" role="tab" aria-selected={view === c.view} className={view === c.view ? 'po-metric active' : 'po-metric'} onClick={() => setView(c.view)}>
+          <button key={c.view} type="button" role="tab" aria-selected={view === c.view} className={view === c.view ? 'po-metric hover-tip active' : 'po-metric hover-tip'} onClick={() => setView(c.view)}>
             <span className="po-metric-label">{c.label}</span>
             <strong className="po-metric-value">{rows ? m.count : '—'}</strong>
             <span className={rows && tone ? `po-metric-note ${tone}` : 'po-metric-note'}>{rows ? c.note(m) : ''}</span>
@@ -362,6 +362,7 @@ export function VendorPos() {
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ICONS[c.icon]}</svg>
               </span>
             )}
+            <span role="tooltip" className="hover-tip-text">{c.help}</span>
           </button>
         );
       })}
